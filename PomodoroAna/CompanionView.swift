@@ -324,6 +324,9 @@ struct MenuBarPanel: View {
                 .font(.caption).foregroundStyle(.secondary)
             Text("Today: \(timer.todayFocusSessions) focus sessions")
                 .font(.caption).foregroundStyle(.secondary)
+            Text("© 2026 Jishnu Suresh · v\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1")")
+                .font(.caption2).foregroundStyle(.tertiary)
+                .frame(maxWidth: .infinity, alignment: .center)
         }
         .padding(14)
         .frame(width: 270)
