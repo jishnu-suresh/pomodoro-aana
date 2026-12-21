@@ -102,15 +102,12 @@ final class AppController: ObservableObject {
     static let releasesAPI = URL(string: "https://api.github.com/repos/jishnu-suresh/pomodoro-aana/releases/latest")!
     private static let clickSlop: CGFloat = 4
 
-    @Published var runsWhenTimeIsUp: Bool {
-        didSet { defaults.set(runsWhenTimeIsUp, forKey: "runsWhenTimeIsUp") }
+    @Published var spraysWhenTimeIsUp: Bool {
+        didSet { defaults.set(spraysWhenTimeIsUp, forKey: "spraysWhenTimeIsUp") }
     }
-    /// While running across the screen: which running frame to show, and which way it faces.
-    @Published private(set) var isDashing = false
-    @Published private(set) var runFrame = 0
-    @Published private(set) var runFacingLeft = false
-    private var runTimer: Timer? { didSet { updateWalking() } }
-    var isRunningAcross: Bool { runTimer != nil }
+    /// When the water spray started; nil when the elephant isn't spraying.
+    @Published private(set) var sprayStart: Date?
+    static let sprayDuration: TimeInterval = 2.4
     private let defaults = UserDefaults.standard
     static let baseSize = NSSize(width: 246, height: 270)
     private var panelSize: NSSize {
@@ -121,14 +118,14 @@ final class AppController: ObservableObject {
         timer = PomodoroTimer()
         mascotScale = UserDefaults.standard.object(forKey: "mascotScale") as? Double ?? 0.75
         showTimeInMenuBar = UserDefaults.standard.object(forKey: "showTimeInMenuBar") as? Bool ?? true
-        runsWhenTimeIsUp = UserDefaults.standard.object(forKey: "runsWhenTimeIsUp") as? Bool ?? true
+        spraysWhenTimeIsUp = UserDefaults.standard.object(forKey: "spraysWhenTimeIsUp") as? Bool ?? true
         alwaysOnTop = UserDefaults.standard.object(forKey: "alwaysOnTop") as? Bool ?? true
         pauseOnSleep = UserDefaults.standard.object(forKey: "pauseOnSleep") as? Bool ?? true
         checksForUpdates = UserDefaults.standard.object(forKey: "checksForUpdates") as? Bool ?? true
         observeSleepAndLock()
         timer.onSessionFinished = { [weak self] in
-            guard let self, self.runsWhenTimeIsUp else { return }
-            self.runAcrossScreen()
+            guard let self, self.spraysWhenTimeIsUp else { return }
+            self.sprayWater()
         }
         NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
@@ -190,7 +187,7 @@ final class AppController: ObservableObject {
     // depend on isMovableByWindowBackground (which SwiftUI content usually swallows).
 
     func pointerMoved() {
-        guard let panel, !isRunningAcross else { return }
+        guard let panel else { return }
         let mouse = NSEvent.mouseLocation
         if dragStartMouse == nil {
             dragStartMouse = mouse
@@ -209,7 +206,6 @@ final class AppController: ObservableObject {
         dragStartMouse = nil
         dragStartOrigin = nil
         isDragging = false
-        guard !isRunningAcross else { return }
         guard wasDrag else {
             timer.startPause()
             return
@@ -254,7 +250,7 @@ final class AppController: ObservableObject {
     }
 
     private func updateWalking() {
-        let walking = isDragging || runTimer != nil
+        let walking = isDragging
         if walking != isWalking { isWalking = walking }
     }
 
@@ -316,56 +312,17 @@ final class AppController: ObservableObject {
         return false
     }
 
-    // MARK: Victory run
+    // MARK: Water spray
 
-    /// When time is up, the elephant dashes to the far side of its screen and back home.
-    func runAcrossScreen() {
-        guard let panel, isMascotVisible, runTimer == nil else { return }
-        let visible = (panel.screen ?? NSScreen.main)?.visibleFrame ?? panel.frame
-        let home = panel.frame.origin
-        let width = panel.frame.width
-        let goRight = panel.frame.midX < visible.midX
-        let far = goRight ? visible.maxX - width : visible.minX
-        let distance = abs(far - home.x)
-        guard distance > 40 else { return }
-        let speed: CGFloat = 650                   // points per second
-        let legDuration = Double(distance / speed)
+    /// When time is up, the elephant raises its trunk and sprays a little fountain.
+    func sprayWater() {
+        guard isMascotVisible else { return }
         let start = Date()
-        let ticker = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard let self, let panel = self.panel else { return }
-                let t = Date().timeIntervalSince(start)
-                if t >= legDuration * 2 {
-                    panel.setFrameOrigin(home)
-                    self.finishRun()
-                    return
-                }
-                let outbound = t < legDuration
-                let p = outbound ? t / legDuration : (t - legDuration) / legDuration
-                let eased = p < 0.5 ? 2 * p * p : 1 - pow(-2 * p + 2, 2) / 2
-                let from = outbound ? home.x : far, to = outbound ? far : home.x
-                let x = from + (to - from) * CGFloat(eased)
-                // The running frames bounce on their own; add just a small hop per stride.
-                let hop = abs(sin(t * .pi / 0.28)) * 3
-                panel.setFrameOrigin(NSPoint(x: x, y: home.y + hop))
-                let frame = Int(t / 0.07) % RunningElephantPixels.frames.count
-                if frame != self.runFrame { self.runFrame = frame }
-                let facingLeft = to < from
-                if facingLeft != self.runFacingLeft { self.runFacingLeft = facingLeft }
-            }
+        sprayStart = start
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.sprayDuration) { [weak self] in
+            guard let self, self.sprayStart == start else { return }
+            self.sprayStart = nil
         }
-        runFrame = 0
-        runFacingLeft = !goRight
-        isDashing = true
-        runTimer = ticker
-        RunLoop.main.add(ticker, forMode: .common)
-    }
-
-    private func finishRun() {
-        runTimer?.invalidate()
-        runTimer = nil
-        isDashing = false
-        runFrame = 0
     }
 
     // MARK: Settings & quit

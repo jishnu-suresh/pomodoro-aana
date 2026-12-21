@@ -42,13 +42,7 @@ struct CompanionView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Group {
-                if controller.isDashing {
-                    RunningElephantSprite(frame: controller.runFrame, facingLeft: controller.runFacingLeft)
-                } else {
-                    ElephantSprite(walking: controller.isWalking)
-                }
-            }
+            ElephantSprite(walking: controller.isWalking, sprayStart: controller.sprayStart)
                 .frame(width: 238, height: 240)
                 // macOS sends clicks on fully transparent pixels to the app behind,
                 // so an invisible (1% opacity) oval behind the elephant catches clicks
@@ -93,7 +87,7 @@ struct CompanionView: View {
     }
 
     private var caption: String {
-        if controller.isDashing { return "TIME'S UP!" }
+        if controller.sprayStart != nil { return "TIME'S UP!" }
         switch ElephantMood(timer: timer) {
         case .focus: return "YOU'VE GOT THIS!"
         case .paused: return timer.goalReached ? "DAILY GOAL DONE! ♥" : "CLICK ME TO FOCUS"
@@ -109,6 +103,8 @@ struct ElephantSprite: View {
     @EnvironmentObject private var timer: PomodoroTimer
     /// True while being dragged or running across the screen: the feet take steps.
     var walking: Bool = false
+    /// When set, the elephant is spraying water (started at this time).
+    var sprayStart: Date? = nil
     @State private var blink = false
     @State private var bob = false
     @State private var step = false
@@ -116,6 +112,8 @@ struct ElephantSprite: View {
     @State private var trunkAngle: Double = 0
 
     private static let gridW: CGFloat = 48, gridH: CGFloat = 46
+    /// Layout box: a little extra room above and beside the elephant for the water spray.
+    private static let layoutW: CGFloat = 52, layoutH: CGFloat = 50
     private static let belly = CGPoint(x: 24, y: 34)
     private static let bellyRadius: CGFloat = 8
     private static let eyes: [CGFloat] = [18, 30]
@@ -124,15 +122,22 @@ struct ElephantSprite: View {
     var body: some View {
         let mood = ElephantMood(timer: timer)
         GeometryReader { geo in
-            let cell = min(geo.size.width / Self.gridW, geo.size.height / Self.gridH)
+            let cell = min(geo.size.width / Self.layoutW, geo.size.height / Self.layoutH)
             let origin = CGPoint(x: (geo.size.width - cell * Self.gridW) / 2,
-                                 y: (geo.size.height - cell * Self.gridH) / 2)
+                                 y: geo.size.height - cell * (Self.gridH + 1))
             ZStack(alignment: .topLeading) {
-                Canvas { context, _ in
-                    drawLayers(in: context, origin: origin, cell: cell)
-                    drawEyes(mood: mood, in: &context, origin: origin, cell: cell)
-                    drawBelly(mood: mood, in: &context, origin: origin, cell: cell)
-                    drawGrid(ElephantPixels.arms, in: &context, origin: origin, cell: cell)
+                // Redraws every frame only while spraying; otherwise only when state changes.
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: sprayStart == nil)) { timeline in
+                    Canvas { context, _ in
+                        let spraying = sprayStart != nil
+                        drawLayers(in: context, origin: origin, cell: cell, spraying: spraying)
+                        drawEyes(mood: spraying ? .celebrating : mood, in: &context, origin: origin, cell: cell)
+                        drawBelly(mood: spraying ? .celebrating : mood, in: &context, origin: origin, cell: cell)
+                        drawGrid(ElephantPixels.arms, in: &context, origin: origin, cell: cell)
+                        if let sprayStart {
+                            drawSpray(at: timeline.date.timeIntervalSince(sprayStart), in: &context, origin: origin, cell: cell)
+                        }
+                    }
                 }
                 // Timer text sits in the belly ring.
                 VStack(spacing: 0) {
@@ -214,9 +219,10 @@ struct ElephantSprite: View {
 
     /// Draws the layered sprite. Ears, trunk and feet get small transforms for animation;
     /// each layer works on its own copy of the context so transforms don't leak.
-    private func drawLayers(in context: GraphicsContext, origin: CGPoint, cell: CGFloat) {
+    private func drawLayers(in context: GraphicsContext, origin: CGPoint, cell: CGFloat, spraying: Bool) {
         for name in ElephantPixels.order {
-            guard let rows = ElephantPixels.layers[name] else { continue }
+            guard var rows = ElephantPixels.layers[name] else { continue }
+            if spraying && name == "trunk" { rows = SprayPixels.trunkUp }
             var layer = context
             func pivot(_ x: CGFloat, _ y: CGFloat, _ body: (inout GraphicsContext) -> Void) {
                 let p = CGPoint(x: origin.x + x * cell, y: origin.y + y * cell)
@@ -237,7 +243,45 @@ struct ElephantSprite: View {
                 break
             }
             drawGrid(rows, in: &layer, origin: origin, cell: cell)
+            if spraying && name == "face" {
+                var face = context
+                drawGrid(SprayPixels.mouth, in: &face, origin: origin, cell: cell)
+            }
         }
+    }
+
+    /// A little fountain: three fanned streams of droplets leave the trunk tip,
+    /// arc up and to the right under gravity, and fade out.
+    private func drawSpray(at t: TimeInterval, in context: inout GraphicsContext, origin: CGPoint, cell: CGFloat) {
+        let gravity = 30.0, life = 1.0, emitEvery = 0.009, emitUntil = 1.4
+        let water = Color(red: 0.47, green: 0.78, blue: 1.0)
+        let deep = Color(red: 0.35, green: 0.67, blue: 0.94)
+        let sparkle = Color(red: 0.88, green: 0.96, blue: 1.0)
+        let count = Int(min(t, emitUntil) / emitEvery)
+        guard count > 0 else { return }
+        for i in 0..<count {
+            let age = t - Double(i) * emitEvery
+            guard age >= 0, age < life else { continue }
+            let stream = i % 3
+            let vx = [5.0, 8.0, 11.0][stream] + (Self.noise(i, 1) - 0.5) * 3
+            let vy = [-14.0, -11.0, -8.0][stream] + (Self.noise(i, 2) - 0.5) * 3
+            let x = Double(SprayPixels.nozzle.x) + vx * age
+            let y = Double(SprayPixels.nozzle.y) + vy * age + 0.5 * gravity * age * age
+            let fade = max(0, 1 - age / life)
+            let px = CGFloat(floor(x)), py = CGFloat(floor(y))
+            fillCell(x: px, y: py, color: water.opacity(fade), in: &context, origin: origin, cell: cell)
+            fillCell(x: px, y: py + 1, color: deep.opacity(fade), in: &context, origin: origin, cell: cell)
+            if Self.noise(i, 3) < 0.3 {
+                fillCell(x: px + 1, y: py, color: sparkle.opacity(fade), in: &context, origin: origin, cell: cell)
+            }
+        }
+    }
+
+    /// Cheap deterministic pseudo-random number in 0..<1 for droplet i.
+    private static func noise(_ i: Int, _ salt: Int) -> Double {
+        var x = UInt64(truncatingIfNeeded: i &* 73_856_093 ^ salt &* 19_349_663)
+        x ^= x >> 33; x &*= 0xff51afd7ed558ccd; x ^= x >> 33
+        return Double(x % 10_000) / 10_000
     }
 
     private func drawGrid(_ rows: [String], in context: inout GraphicsContext, origin: CGPoint, cell: CGFloat) {
@@ -320,44 +364,6 @@ struct ElephantSprite: View {
     }
 }
 
-/// Side-view running elephant used for the victory run.
-struct RunningElephantSprite: View {
-    let frame: Int
-    let facingLeft: Bool
-
-    var body: some View {
-        Canvas { context, size in
-            let rows = RunningElephantPixels.frames[frame % RunningElephantPixels.frames.count]
-            let cell = min(size.width / 48, size.height / 46)
-            let origin = CGPoint(x: (size.width - cell * 48) / 2, y: (size.height - cell * 46) / 2)
-            for (y, row) in rows.enumerated() {
-                for (x, char) in row.enumerated() {
-                    guard let color = Self.color(char) else { continue }
-                    let rect = CGRect(x: origin.x + CGFloat(x) * cell, y: origin.y + CGFloat(y) * cell,
-                                      width: cell + 0.3, height: cell + 0.3)
-                    context.fill(Path(rect), with: .color(color))
-                }
-            }
-        }
-        .scaleEffect(x: facingLeft ? -1 : 1, y: 1)
-        .accessibilityLabel("Pomodoro elephant running: time's up")
-    }
-
-    static func color(_ c: Character) -> Color? {
-        switch c {
-        case "O": return Ink.navy
-        case "G": return Ink.grey
-        case "L": return Ink.light
-        case "S": return Ink.shade
-        case "P": return Ink.pink
-        case "Q": return Ink.earShadow
-        case "C": return Ink.cheek
-        case "W": return Ink.cream
-        default: return nil
-        }
-    }
-}
-
 struct SettingsView: View {
     @EnvironmentObject private var timer: PomodoroTimer
     @ObservedObject var controller: AppController
@@ -391,7 +397,7 @@ struct SettingsView: View {
             }
             .pickerStyle(.segmented)
             Toggle("Show countdown in the menu bar", isOn: $controller.showTimeInMenuBar)
-            Toggle("Run across the screen when time is up", isOn: $controller.runsWhenTimeIsUp)
+            Toggle("Spray water when time is up", isOn: $controller.spraysWhenTimeIsUp)
             Toggle("Keep the elephant above other windows", isOn: $controller.alwaysOnTop)
             Toggle("Pause when the Mac sleeps or locks", isOn: $controller.pauseOnSleep)
             Toggle("Check GitHub for new versions", isOn: $controller.checksForUpdates)
