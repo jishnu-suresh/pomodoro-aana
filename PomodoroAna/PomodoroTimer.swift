@@ -21,6 +21,7 @@ final class PomodoroTimer: ObservableObject {
     @Published var focusMinutes: Int { didSet { UserDefaults.standard.set(focusMinutes, forKey: "focusMinutes") } }
     @Published var shortBreakMinutes: Int { didSet { UserDefaults.standard.set(shortBreakMinutes, forKey: "shortBreakMinutes") } }
     @Published var longBreakMinutes: Int { didSet { UserDefaults.standard.set(longBreakMinutes, forKey: "longBreakMinutes") } }
+    @Published var longBreakEvery: Int { didSet { UserDefaults.standard.set(longBreakEvery, forKey: "longBreakEvery") } }
     @Published var dailyGoal: Int { didSet { UserDefaults.standard.set(dailyGoal, forKey: "dailyGoal") } }
     /// Name of a built-in macOS sound, or "None" to stay silent.
     @Published var soundName: String { didSet { UserDefaults.standard.set(soundName, forKey: "soundName") } }
@@ -51,6 +52,7 @@ final class PomodoroTimer: ObservableObject {
         todayFocusSessions = d.integer(forKey: "todayFocusSessions")
         completedFocusSessions = d.integer(forKey: "completedFocusSessions")
         dailyGoal = d.object(forKey: "dailyGoal") as? Int ?? 8
+        longBreakEvery = d.object(forKey: "longBreakEvery") as? Int ?? 4
         soundName = d.string(forKey: "soundName") ?? "Glass"
         isMuted = d.bool(forKey: "isMuted")
         sessionHistory = d.dictionary(forKey: "sessionHistory") as? [String: Int] ?? [:]
@@ -74,7 +76,7 @@ final class PomodoroTimer: ObservableObject {
     }
     var menuBarTime: String { formattedTime }
     var progress: Double { duration > 0 ? min(1, max(0, 1 - remaining / duration)) : 0 }
-    var sessionNumber: Int { completedFocusSessions % 4 + 1 }
+    var sessionNumber: Int { completedFocusSessions % max(longBreakEvery, 1) + 1 }
 
     // MARK: Stats
 
@@ -120,7 +122,7 @@ final class PomodoroTimer: ObservableObject {
         NSSound(named: NSSound.Name(name))?.play()
     }
     /// True when finishing the current focus session will earn a long break.
-    private var nextBreakIsLong: Bool { (completedFocusSessions + 1).isMultiple(of: 4) }
+    private var nextBreakIsLong: Bool { (completedFocusSessions + 1).isMultiple(of: max(longBreakEvery, 1)) }
     var nextUpDescription: String {
         switch phase {
         case .focus: return nextBreakIsLong ? "\(longBreakMinutes) min long break" : "\(shortBreakMinutes) min break"
@@ -203,7 +205,7 @@ final class PomodoroTimer: ObservableObject {
                 defaults.set(todayFocusSessions, forKey: "todayFocusSessions")
                 // Only a naturally finished 4th focus session earns the long break;
                 // skipping a focus session always leads to a short break.
-                phase = completedFocusSessions.isMultiple(of: 4) ? .longBreak : .shortBreak
+                phase = completedFocusSessions.isMultiple(of: max(longBreakEvery, 1)) ? .longBreak : .shortBreak
             } else {
                 phase = .shortBreak
             }

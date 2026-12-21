@@ -369,9 +369,22 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack { Text("Settings").font(.title2.bold()); Spacer(); Button("Done") { onDone() }.keyboardShortcut(.defaultAction) }
             Text("SESSION LENGTHS").font(.caption.bold()).foregroundStyle(.secondary)
-            durationRow("Focus", value: $timer.focusMinutes, range: 5...90)
-            durationRow("Short break", value: $timer.shortBreakMinutes, range: 1...30)
-            durationRow("Long break", value: $timer.longBreakMinutes, range: 5...60)
+            durationRow("Focus", value: $timer.focusMinutes, range: 1...180)
+            durationRow("Short break", value: $timer.shortBreakMinutes, range: 1...60)
+            durationRow("Long break", value: $timer.longBreakMinutes, range: 1...120)
+            durationRow("Long break every", value: $timer.longBreakEvery, range: 2...12, unit: "sessions")
+            HStack(spacing: 6) {
+                Text("Presets").font(.caption).foregroundStyle(.secondary)
+                ForEach(Self.presets, id: \.name) { preset in
+                    Button(preset.name) {
+                        timer.focusMinutes = preset.focus
+                        timer.shortBreakMinutes = preset.short
+                        timer.longBreakMinutes = preset.long
+                        timer.updateDurations()
+                    }
+                    .controlSize(.small)
+                }
+            }
             Text("ELEPHANT").font(.caption.bold()).foregroundStyle(.secondary)
             Picker("Size", selection: $controller.mascotScale) {
                 ForEach(AppController.sizeChoices, id: \.name) { Text($0.name).tag($0.scale) }
@@ -401,14 +414,28 @@ struct SettingsView: View {
             if let loginError { Text(loginError).font(.caption).foregroundStyle(.red) }
             Text("Changing durations updates the current timer when it is paused.").font(.caption).foregroundStyle(.secondary)
         }
-        .padding(20).frame(width: 340)
+        .padding(20).frame(width: 360)
     }
 
+    private static let presets: [(name: String, focus: Int, short: Int, long: Int)] = [
+        ("Classic 25/5", 25, 5, 15), ("Long 50/10", 50, 10, 30), ("Deep 90/20", 90, 20, 30)
+    ]
+
+    /// Type any whole number in the box, or nudge it with the arrows. Values are kept in range.
     private func durationRow(_ title: String, value: Binding<Int>, range: ClosedRange<Int>, unit: String = "min") -> some View {
-        HStack {
+        let clamped = Binding<Int>(
+            get: { value.wrappedValue },
+            set: { value.wrappedValue = min(max($0, range.lowerBound), range.upperBound) }
+        )
+        return HStack {
             Text(title)
             Spacer()
-            Stepper("\(value.wrappedValue) \(unit)", value: value, in: range).frame(width: 150)
+            TextField(title, value: clamped, format: .number)
+                .labelsHidden()
+                .multilineTextAlignment(.trailing)
+                .frame(width: 52)
+            Stepper(title, value: clamped, in: range).labelsHidden()
+            Text(unit).foregroundStyle(.secondary).frame(width: 58, alignment: .leading)
         }
         .onChange(of: value.wrappedValue) { _ in timer.updateDurations() }
     }
@@ -455,7 +482,7 @@ struct MenuBarPanel: View {
             }
             row("Quit", icon: "rectangle.portrait.and.arrow.right") { controller.quit() }
             Divider()
-            Text("Session \(timer.sessionNumber) of 4 · Next: \(timer.nextUpDescription)")
+            Text("Session \(timer.sessionNumber) of \(timer.longBreakEvery) · Next: \(timer.nextUpDescription)")
                 .font(.caption).foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 4) {
                 HStack {

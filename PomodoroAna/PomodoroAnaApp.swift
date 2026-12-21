@@ -373,7 +373,7 @@ final class AppController: ObservableObject {
     func openSettings() {
         if settingsWindow == nil {
             let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 340, height: 660),
+                contentRect: NSRect(x: 0, y: 0, width: 360, height: 740),
                 styleMask: [.titled, .closable],
                 backing: .buffered,
                 defer: false
