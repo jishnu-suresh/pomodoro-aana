@@ -26,7 +26,7 @@ enum Ink {
 enum ElephantMood {
     case focus, paused, shortBreak, longBreak, celebrating
 
-    init(timer: PomodoroTimer) {
+    @MainActor init(timer: PomodoroTimer) {
         if timer.isComplete && timer.phase != .focus { self = .celebrating }
         else if timer.phase == .longBreak { self = .longBreak }
         else if timer.phase == .shortBreak { self = .shortBreak }
