@@ -1,3 +1,5 @@
+import AppKit
+
 /// 48x46 pixel grids, generated from the mockup reference.
 /// O outline, G body, L highlight, S shading, P inner ear, Q inner ear shadow, C cheek, W toenail.
 enum ElephantPixels {
@@ -97,4 +99,48 @@ enum ElephantPixels {
         "................................................",
         "................................................"
     ]
+}
+
+/// Small pixel elephant face for the menu bar, drawn as vector squares so it stays crisp.
+enum MenuBarIcon {
+    static let rows: [String] = [
+        "..OOO........OOO..",
+        ".OGPPO.OOOO.OPPGO.",
+        "OGPPPOOGGGGOOPPPGO",
+        "OGPPPOGGGGGGOPPPGO",
+        "OGPPOGGOGGOGGOPPGO",
+        "OGPPOGGGGGGGGOPPGO",
+        ".OGPOGGGGGGGGOPGO.",
+        "..OOOGGGGGGGGOOO..",
+        "....OOGGGGGGOO....",
+        "......OGGGO.......",
+        "......OGGO........",
+        "......OGGO..OO....",
+        "......OGGOOOGO....",
+        ".......OGGGGO.....",
+        "........OOOO......"
+    ]
+
+    static let image: NSImage = {
+        let cell: CGFloat = 1.1
+        let size = NSSize(width: CGFloat(rows[0].count) * cell, height: CGFloat(rows.count) * cell)
+        let image = NSImage(size: size, flipped: true) { _ in
+            for (y, row) in rows.enumerated() {
+                for (x, char) in row.enumerated() {
+                    let color: NSColor
+                    switch char {
+                    case "O": color = NSColor(red: 0.055, green: 0.075, blue: 0.16, alpha: 1)
+                    case "G": color = NSColor(red: 0.70, green: 0.74, blue: 0.90, alpha: 1)
+                    case "P": color = NSColor(red: 1.0, green: 0.63, blue: 0.63, alpha: 1)
+                    default: continue
+                    }
+                    color.setFill()
+                    NSRect(x: CGFloat(x) * cell, y: CGFloat(y) * cell, width: cell, height: cell).fill()
+                }
+            }
+            return true
+        }
+        image.isTemplate = false
+        return image
+    }()
 }

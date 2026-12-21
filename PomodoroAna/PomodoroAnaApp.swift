@@ -10,7 +10,7 @@ struct PomodoroAnaApp: App {
             MenuBarPanel(controller: appDelegate.controller)
                 .environmentObject(appDelegate.controller.timer)
         } label: {
-            MenuBarLabel(timer: appDelegate.controller.timer)
+            MenuBarLabel(timer: appDelegate.controller.timer, controller: appDelegate.controller)
         }
         .menuBarExtraStyle(.window)
     }
@@ -18,10 +18,13 @@ struct PomodoroAnaApp: App {
 
 struct MenuBarLabel: View {
     @ObservedObject var timer: PomodoroTimer
+    @ObservedObject var controller: AppController
     var body: some View {
-        HStack(spacing: 5) {
-            Text("🐘")
-            Text(timer.menuBarTime).monospacedDigit()
+        HStack(spacing: 4) {
+            Image(nsImage: MenuBarIcon.image)
+            if controller.showTimeInMenuBar {
+                Text(timer.menuBarTime).monospacedDigit()
+            }
         }
     }
 }
@@ -33,7 +36,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         controller.timer.requestNotificationPermission()
-        controller.showMascotIfNeeded()
+        controller.showMascot()
+    }
+
+    /// Opening the app again (from Finder, Spotlight or Launchpad) always brings the elephant back.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        controller.showMascot()
+        return false
     }
 }
 
@@ -42,18 +51,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @MainActor
 final class AppController: ObservableObject {
     let timer: PomodoroTimer
-    @Published private(set) var isMascotVisible: Bool
+    @Published private(set) var isMascotVisible = false
+    @Published var mascotScale: Double {
+        didSet {
+            defaults.set(mascotScale, forKey: "mascotScale")
+            resizePanel()
+        }
+    }
+    @Published var showTimeInMenuBar: Bool {
+        didSet { defaults.set(showTimeInMenuBar, forKey: "showTimeInMenuBar") }
+    }
+    struct SizeChoice: Hashable { let name: String; let scale: Double }
+    static let sizeChoices = [SizeChoice(name: "Small", scale: 0.55), SizeChoice(name: "Medium", scale: 0.75), SizeChoice(name: "Large", scale: 1.0)]
 
     private var panel: MascotPanel?
     private var settingsWindow: NSWindow?
     private var dragStartMouse: NSPoint?
     private var dragStartOrigin: NSPoint?
     private let defaults = UserDefaults.standard
-    private static let size = NSSize(width: 246, height: 270)
+    static let baseSize = NSSize(width: 246, height: 270)
+    private var panelSize: NSSize {
+        NSSize(width: Self.baseSize.width * mascotScale, height: Self.baseSize.height * mascotScale)
+    }
 
     init() {
         timer = PomodoroTimer()
-        isMascotVisible = UserDefaults.standard.object(forKey: "mascotVisible") as? Bool ?? true
+        mascotScale = UserDefaults.standard.object(forKey: "mascotScale") as? Double ?? 0.75
+        showTimeInMenuBar = UserDefaults.standard.object(forKey: "showTimeInMenuBar") as? Bool ?? true
         NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -63,31 +87,32 @@ final class AppController: ObservableObject {
 
     // MARK: Mascot panel
 
-    func showMascotIfNeeded() {
-        if isMascotVisible { showMascot() }
-    }
-
     func showMascot() {
         if panel == nil { panel = makePanel() }
         panel?.orderFrontRegardless()
-        setVisible(true)
+        isMascotVisible = true
     }
 
+    /// Hiding lasts until the elephant is shown from the menu bar or the app is opened again.
     func hideMascot() {
         panel?.orderOut(nil)
-        setVisible(false)
+        isMascotVisible = false
     }
 
     func toggleMascot() { isMascotVisible ? hideMascot() : showMascot() }
 
-    private func setVisible(_ visible: Bool) {
-        isMascotVisible = visible
-        defaults.set(visible, forKey: "mascotVisible")
+    /// Resize around the elephant's feet so it stays where it was put.
+    private func resizePanel() {
+        guard let panel else { return }
+        let old = panel.frame
+        let size = panelSize
+        panel.setFrame(NSRect(x: old.midX - size.width / 2, y: old.minY, width: size.width, height: size.height), display: true)
+        keepOnScreen(panel)
     }
 
     private func makePanel() -> MascotPanel {
         let panel = MascotPanel(
-            contentRect: NSRect(origin: savedOrigin() ?? defaultOrigin(), size: Self.size),
+            contentRect: NSRect(origin: savedOrigin() ?? defaultOrigin(), size: panelSize),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -100,8 +125,9 @@ final class AppController: ObservableObject {
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-        let host = NSHostingView(rootView: CompanionView(controller: self).environmentObject(timer))
-        host.frame = NSRect(origin: .zero, size: Self.size)
+        let host = NSHostingView(rootView: ScaledCompanion(controller: self).environmentObject(timer))
+        host.autoresizingMask = [.width, .height]
+        host.frame = NSRect(origin: .zero, size: panelSize)
         panel.contentView = host
         keepOnScreen(panel)
         return panel
@@ -139,7 +165,7 @@ final class AppController: ObservableObject {
 
     private func defaultOrigin() -> NSPoint {
         let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        return NSPoint(x: visible.maxX - Self.size.width - 24, y: visible.minY + 24)
+        return NSPoint(x: visible.maxX - panelSize.width - 24, y: visible.minY + 24)
     }
 
     private func keepMascotOnScreen() {
@@ -170,7 +196,7 @@ final class AppController: ObservableObject {
     func openSettings() {
         if settingsWindow == nil {
             let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 310, height: 300),
+                contentRect: NSRect(x: 0, y: 0, width: 310, height: 380),
                 styleMask: [.titled, .closable],
                 backing: .buffered,
                 defer: false
@@ -178,7 +204,7 @@ final class AppController: ObservableObject {
             window.title = "Pomodoro ആന Settings"
             window.isReleasedWhenClosed = false
             window.contentView = NSHostingView(
-                rootView: SettingsView(onDone: { [weak window] in window?.close() }).environmentObject(timer)
+                rootView: SettingsView(controller: self, onDone: { [weak window] in window?.close() }).environmentObject(timer)
             )
             window.center()
             settingsWindow = window
@@ -194,4 +220,16 @@ final class AppController: ObservableObject {
 final class MascotPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+}
+
+/// Draws the elephant at its full design size, then scales it to the chosen size.
+struct ScaledCompanion: View {
+    @ObservedObject var controller: AppController
+    var body: some View {
+        let scale = controller.mascotScale
+        CompanionView(controller: controller)
+            .frame(width: AppController.baseSize.width, height: AppController.baseSize.height)
+            .scaleEffect(scale, anchor: .topLeading)
+            .frame(width: AppController.baseSize.width * scale, height: AppController.baseSize.height * scale, alignment: .topLeading)
+    }
 }

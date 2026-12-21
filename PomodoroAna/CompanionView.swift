@@ -57,8 +57,15 @@ struct CompanionView: View {
                     Button("Reset") { timer.reset() }
                     Button("Skip session") { timer.skip() }
                     Divider()
+                    Menu("Size") {
+                        ForEach(AppController.sizeChoices, id: \.name) { choice in
+                            Button((controller.mascotScale == choice.scale ? "✓ " : "") + choice.name) {
+                                controller.mascotScale = choice.scale
+                            }
+                        }
+                    }
                     Button("Settings…") { controller.openSettings() }
-                    Button("Hide elephant") { controller.hideMascot() }
+                    Button("Hide elephant (reopen the app to show it again)") { controller.hideMascot() }
                     Divider()
                     Button("Quit Pomodoro ആന") { controller.quit() }
                 }
@@ -242,6 +249,7 @@ struct ElephantSprite: View {
 
 struct SettingsView: View {
     @EnvironmentObject private var timer: PomodoroTimer
+    @ObservedObject var controller: AppController
     var onDone: () -> Void = {}
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var loginError: String?
@@ -253,6 +261,12 @@ struct SettingsView: View {
             durationRow("Focus", value: $timer.focusMinutes, range: 5...90)
             durationRow("Short break", value: $timer.shortBreakMinutes, range: 1...30)
             durationRow("Long break", value: $timer.longBreakMinutes, range: 5...60)
+            Text("ELEPHANT").font(.caption.bold()).foregroundStyle(.secondary)
+            Picker("Size", selection: $controller.mascotScale) {
+                ForEach(AppController.sizeChoices, id: \.name) { Text($0.name).tag($0.scale) }
+            }
+            .pickerStyle(.segmented)
+            Toggle("Show countdown in the menu bar", isOn: $controller.showTimeInMenuBar)
             Toggle("Launch at login", isOn: $launchAtLogin).onChange(of: launchAtLogin) { enabled in
                 do { if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }; loginError = nil }
                 catch { loginError = error.localizedDescription; launchAtLogin = SMAppService.mainApp.status == .enabled }
