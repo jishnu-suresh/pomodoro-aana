@@ -42,7 +42,13 @@ struct CompanionView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ElephantSprite(walking: controller.isWalking)
+            Group {
+                if controller.isDashing {
+                    RunningElephantSprite(frame: controller.runFrame, facingLeft: controller.runFacingLeft)
+                } else {
+                    ElephantSprite(walking: controller.isWalking)
+                }
+            }
                 .frame(width: 238, height: 240)
                 // macOS sends clicks on fully transparent pixels to the app behind,
                 // so an invisible (1% opacity) oval behind the elephant catches clicks
@@ -87,6 +93,7 @@ struct CompanionView: View {
     }
 
     private var caption: String {
+        if controller.isDashing { return "TIME'S UP!" }
         switch ElephantMood(timer: timer) {
         case .focus: return "YOU'VE GOT THIS!"
         case .paused: return timer.goalReached ? "DAILY GOAL DONE! ♥" : "CLICK ME TO FOCUS"
@@ -299,6 +306,44 @@ struct ElephantSprite: View {
     }
 
     private func pixelColor(_ c: Character) -> Color? {
+        switch c {
+        case "O": return Ink.navy
+        case "G": return Ink.grey
+        case "L": return Ink.light
+        case "S": return Ink.shade
+        case "P": return Ink.pink
+        case "Q": return Ink.earShadow
+        case "C": return Ink.cheek
+        case "W": return Ink.cream
+        default: return nil
+        }
+    }
+}
+
+/// Side-view running elephant used for the victory run.
+struct RunningElephantSprite: View {
+    let frame: Int
+    let facingLeft: Bool
+
+    var body: some View {
+        Canvas { context, size in
+            let rows = RunningElephantPixels.frames[frame % RunningElephantPixels.frames.count]
+            let cell = min(size.width / 48, size.height / 46)
+            let origin = CGPoint(x: (size.width - cell * 48) / 2, y: (size.height - cell * 46) / 2)
+            for (y, row) in rows.enumerated() {
+                for (x, char) in row.enumerated() {
+                    guard let color = Self.color(char) else { continue }
+                    let rect = CGRect(x: origin.x + CGFloat(x) * cell, y: origin.y + CGFloat(y) * cell,
+                                      width: cell + 0.3, height: cell + 0.3)
+                    context.fill(Path(rect), with: .color(color))
+                }
+            }
+        }
+        .scaleEffect(x: facingLeft ? -1 : 1, y: 1)
+        .accessibilityLabel("Pomodoro elephant running: time's up")
+    }
+
+    static func color(_ c: Character) -> Color? {
         switch c {
         case "O": return Ink.navy
         case "G": return Ink.grey

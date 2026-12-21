@@ -105,9 +105,10 @@ final class AppController: ObservableObject {
     @Published var runsWhenTimeIsUp: Bool {
         didSet { defaults.set(runsWhenTimeIsUp, forKey: "runsWhenTimeIsUp") }
     }
-    /// Tilt (degrees) and hop (points) while the elephant runs across the screen.
-    @Published private(set) var runTilt: Double = 0
-    @Published private(set) var runHop: Double = 0
+    /// While running across the screen: which running frame to show, and which way it faces.
+    @Published private(set) var isDashing = false
+    @Published private(set) var runFrame = 0
+    @Published private(set) var runFacingLeft = false
     private var runTimer: Timer? { didSet { updateWalking() } }
     var isRunningAcross: Bool { runTimer != nil }
     private let defaults = UserDefaults.standard
@@ -327,7 +328,7 @@ final class AppController: ObservableObject {
         let far = goRight ? visible.maxX - width : visible.minX
         let distance = abs(far - home.x)
         guard distance > 40 else { return }
-        let speed: CGFloat = 1100                  // points per second
+        let speed: CGFloat = 650                   // points per second
         let legDuration = Double(distance / speed)
         let start = Date()
         let ticker = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
@@ -344,14 +345,18 @@ final class AppController: ObservableObject {
                 let eased = p < 0.5 ? 2 * p * p : 1 - pow(-2 * p + 2, 2) / 2
                 let from = outbound ? home.x : far, to = outbound ? far : home.x
                 let x = from + (to - from) * CGFloat(eased)
-                // Little hops: two per tenth of a second's worth of travel.
-                let hop = abs(sin(t * 18)) * 10
+                // The running frames bounce on their own; add just a small hop per stride.
+                let hop = abs(sin(t * .pi / 0.28)) * 3
                 panel.setFrameOrigin(NSPoint(x: x, y: home.y + hop))
-                let movingRight = to > from
-                self.runTilt = movingRight ? 8 : -8
-                self.runHop = hop
+                let frame = Int(t / 0.07) % RunningElephantPixels.frames.count
+                if frame != self.runFrame { self.runFrame = frame }
+                let facingLeft = to < from
+                if facingLeft != self.runFacingLeft { self.runFacingLeft = facingLeft }
             }
         }
+        runFrame = 0
+        runFacingLeft = !goRight
+        isDashing = true
         runTimer = ticker
         RunLoop.main.add(ticker, forMode: .common)
     }
@@ -359,8 +364,8 @@ final class AppController: ObservableObject {
     private func finishRun() {
         runTimer?.invalidate()
         runTimer = nil
-        runTilt = 0
-        runHop = 0
+        isDashing = false
+        runFrame = 0
     }
 
     // MARK: Settings & quit
@@ -401,7 +406,6 @@ struct ScaledCompanion: View {
         let scale = controller.mascotScale
         CompanionView(controller: controller)
             .frame(width: AppController.baseSize.width, height: AppController.baseSize.height)
-            .rotationEffect(.degrees(controller.runTilt), anchor: .bottom)
             .scaleEffect(scale, anchor: .topLeading)
             .frame(width: AppController.baseSize.width * scale, height: AppController.baseSize.height * scale, alignment: .topLeading)
     }
