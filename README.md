@@ -18,6 +18,11 @@ The release workflow builds a universal app for Apple Silicon and Intel Macs. It
 - Click the elephant to start/pause, drag it anywhere, right-click for more
 - Remembers its position and pulls itself back on screen if a display is unplugged
 - Hide/show the elephant and Quit from the menu bar or the right-click menu
+- Small / Medium / Large elephant sizes
+- Session-end sound (choose from built-in macOS sounds, or mute)
+- Daily goal, today's focus minutes and a day streak in the menu bar panel
+- Global shortcuts: ⌃⌥P start/pause, ⌃⌥E show/hide the elephant
+- If the elephant is hidden, open the app again to bring it back
 - Focus, short-break and long-break cycles
 - Start/pause, reset and skip controls
 - Menu-bar countdown and quick controls
