@@ -1,0 +1,63 @@
+name: Build macOS app and publish release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Build universal macOS app
+        run: |
+          xcodebuild \
+            -project PomodoroAna.xcodeproj \
+            -scheme PomodoroAna \
+            -configuration Release \
+            -destination 'generic/platform=macOS' \
+            -derivedDataPath build \
+            ARCHS='arm64 x86_64' \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package app as ZIP and DMG
+        run: |
+          set -euo pipefail
+          APP="build/Build/Products/Release/PomodoroAna.app"
+          test -d "$APP"
+          mkdir -p dist/dmg
+          ditto "$APP" dist/dmg/Pomodoro\ ആന.app
+          ln -s /Applications dist/dmg/Applications
+          hdiutil create \
+            -volname 'Pomodoro ആന' \
+            -srcfolder dist/dmg \
+            -ov -format UDZO \
+            dist/PomodoroAna-macOS.dmg
+          ditto -c -k --sequesterRsrc --keepParent "$APP" dist/PomodoroAna-macOS.zip
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: PomodoroAna-macOS
+          path: |
+            dist/PomodoroAna-macOS.dmg
+            dist/PomodoroAna-macOS.zip
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/PomodoroAna-macOS.dmg
+            dist/PomodoroAna-macOS.zip
