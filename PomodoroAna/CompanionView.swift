@@ -1,5 +1,6 @@
 import SwiftUI
 import ServiceManagement
+import AppKit
 
 enum Ink {
     static let navy = Color(red: 0.055, green: 0.075, blue: 0.16)
@@ -37,11 +38,11 @@ enum ElephantMood {
 
 struct CompanionView: View {
     @EnvironmentObject private var timer: PomodoroTimer
-    let controller: AppController
+    @ObservedObject var controller: AppController
 
     var body: some View {
         VStack(spacing: 0) {
-            ElephantSprite()
+            ElephantSprite(walking: controller.isWalking)
                 .frame(width: 238, height: 240)
                 // macOS sends clicks on fully transparent pixels to the app behind,
                 // so an invisible (1% opacity) oval behind the elephant catches clicks
@@ -99,8 +100,13 @@ struct CompanionView: View {
 /// Pixel-art elephant drawn from fixed grids, with a progress ring in its belly.
 struct ElephantSprite: View {
     @EnvironmentObject private var timer: PomodoroTimer
+    /// True while being dragged or running across the screen: the feet take steps.
+    var walking: Bool = false
     @State private var blink = false
     @State private var bob = false
+    @State private var step = false
+    @State private var earFlap = false
+    @State private var trunkAngle: Double = 0
 
     private static let gridW: CGFloat = 48, gridH: CGFloat = 46
     private static let belly = CGPoint(x: 24, y: 34)
@@ -116,7 +122,7 @@ struct ElephantSprite: View {
                                  y: (geo.size.height - cell * Self.gridH) / 2)
             ZStack(alignment: .topLeading) {
                 Canvas { context, _ in
-                    drawGrid(ElephantPixels.body, in: &context, origin: origin, cell: cell)
+                    drawLayers(in: context, origin: origin, cell: cell)
                     drawEyes(mood: mood, in: &context, origin: origin, cell: cell)
                     drawBelly(mood: mood, in: &context, origin: origin, cell: cell)
                     drawGrid(ElephantPixels.arms, in: &context, origin: origin, cell: cell)
@@ -151,6 +157,34 @@ struct ElephantSprite: View {
                 blink = false
             }
         }
+        .task {
+            // Every so often, flap the ears or wiggle the trunk (unless asleep).
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: UInt64.random(in: 5_000_000_000...9_000_000_000))
+                guard ElephantMood(timer: timer) != .longBreak else { continue }
+                if Bool.random() {
+                    for _ in 0..<2 {
+                        earFlap = true
+                        try? await Task.sleep(nanoseconds: 180_000_000)
+                        earFlap = false
+                        try? await Task.sleep(nanoseconds: 140_000_000)
+                    }
+                } else {
+                    for angle in [7.0, -6.0, 4.0, 0.0] {
+                        trunkAngle = angle
+                        try? await Task.sleep(nanoseconds: 150_000_000)
+                    }
+                }
+            }
+        }
+        .task(id: walking) {
+            // Alternate feet while walking; stand still otherwise.
+            step = false
+            while walking && !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 140_000_000)
+                step.toggle()
+            }
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Pomodoro elephant, \(timer.phase.rawValue), \(timer.formattedTime) remaining")
     }
@@ -168,6 +202,34 @@ struct ElephantSprite: View {
             Text("♪").font(.system(size: 16, weight: .black)).foregroundStyle(.yellow)
         case .paused:
             EmptyView()
+        }
+    }
+
+    /// Draws the layered sprite. Ears, trunk and feet get small transforms for animation;
+    /// each layer works on its own copy of the context so transforms don't leak.
+    private func drawLayers(in context: GraphicsContext, origin: CGPoint, cell: CGFloat) {
+        for name in ElephantPixels.order {
+            guard let rows = ElephantPixels.layers[name] else { continue }
+            var layer = context
+            func pivot(_ x: CGFloat, _ y: CGFloat, _ body: (inout GraphicsContext) -> Void) {
+                let p = CGPoint(x: origin.x + x * cell, y: origin.y + y * cell)
+                layer.translateBy(x: p.x, y: p.y)
+                body(&layer)
+                layer.translateBy(x: -p.x, y: -p.y)
+            }
+            switch name {
+            case "earL" where earFlap:
+                pivot(15, 17) { $0.rotate(by: .degrees(-6)); $0.scaleBy(x: 1.12, y: 1) }
+            case "earR" where earFlap:
+                pivot(33, 17) { $0.rotate(by: .degrees(6)); $0.scaleBy(x: 1.12, y: 1) }
+            case "trunk" where trunkAngle != 0:
+                pivot(24, 16) { $0.rotate(by: .degrees(trunkAngle)) }
+            case "footL" where walking && step, "footR" where walking && !step:
+                layer.translateBy(x: 0, y: -1.5 * cell)
+            default:
+                break
+            }
+            drawGrid(rows, in: &layer, origin: origin, cell: cell)
         }
     }
 
@@ -272,6 +334,9 @@ struct SettingsView: View {
             .pickerStyle(.segmented)
             Toggle("Show countdown in the menu bar", isOn: $controller.showTimeInMenuBar)
             Toggle("Run across the screen when time is up", isOn: $controller.runsWhenTimeIsUp)
+            Toggle("Keep the elephant above other windows", isOn: $controller.alwaysOnTop)
+            Toggle("Pause when the Mac sleeps or locks", isOn: $controller.pauseOnSleep)
+            Toggle("Check GitHub for new versions", isOn: $controller.checksForUpdates)
             Text("GOAL & SOUND").font(.caption.bold()).foregroundStyle(.secondary)
             durationRow("Daily goal", value: $timer.dailyGoal, range: 1...20, unit: "sessions")
             HStack {
@@ -337,6 +402,12 @@ struct MenuBarPanel: View {
             row(timer.isMuted ? "Unmute sounds" : "Mute sounds",
                 icon: timer.isMuted ? "speaker.wave.2" : "speaker.slash") { timer.isMuted.toggle() }
             Divider()
+            if let update = controller.availableUpdate {
+                row("Update available: \(update.version)", icon: "arrow.down.circle.fill") {
+                    NSWorkspace.shared.open(update.url)
+                }
+                .foregroundStyle(.blue)
+            }
             row("Quit", icon: "rectangle.portrait.and.arrow.right") { controller.quit() }
             Divider()
             Text("Session \(timer.sessionNumber) of 4 · Next: \(timer.nextUpDescription)")

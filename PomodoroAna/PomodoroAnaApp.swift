@@ -38,6 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
         controller.timer.requestNotificationPermission()
         controller.showMascot()
+        controller.startUpdateChecks()
         let modifiers = controlKey | optionKey
         HotKeys.shared.register(keyCode: kVK_ANSI_P, modifiers: modifiers, id: 1) { [weak controller] in
             Task { @MainActor in controller?.timer.startPause() }
@@ -76,7 +77,29 @@ final class AppController: ObservableObject {
     private var settingsWindow: NSWindow?
     private var dragStartMouse: NSPoint?
     private var dragStartOrigin: NSPoint?
-    private var isDragging = false
+    private var isDragging = false { didSet { updateWalking() } }
+    /// True while the elephant is dragged or running, so its feet take steps.
+    @Published private(set) var isWalking = false
+
+    @Published var alwaysOnTop: Bool {
+        didSet {
+            defaults.set(alwaysOnTop, forKey: "alwaysOnTop")
+            panel?.level = alwaysOnTop ? .floating : .normal
+        }
+    }
+    @Published var pauseOnSleep: Bool {
+        didSet { defaults.set(pauseOnSleep, forKey: "pauseOnSleep") }
+    }
+    @Published var checksForUpdates: Bool {
+        didSet {
+            defaults.set(checksForUpdates, forKey: "checksForUpdates")
+            if checksForUpdates { checkForUpdates() } else { availableUpdate = nil }
+        }
+    }
+    struct Update: Equatable { let version: String; let url: URL }
+    @Published private(set) var availableUpdate: Update?
+    private var updateTimer: Timer?
+    static let releasesAPI = URL(string: "https://api.github.com/repos/jishnu-suresh/pomodoro-aana/releases/latest")!
     private static let clickSlop: CGFloat = 4
 
     @Published var runsWhenTimeIsUp: Bool {
@@ -85,7 +108,7 @@ final class AppController: ObservableObject {
     /// Tilt (degrees) and hop (points) while the elephant runs across the screen.
     @Published private(set) var runTilt: Double = 0
     @Published private(set) var runHop: Double = 0
-    private var runTimer: Timer?
+    private var runTimer: Timer? { didSet { updateWalking() } }
     var isRunningAcross: Bool { runTimer != nil }
     private let defaults = UserDefaults.standard
     static let baseSize = NSSize(width: 246, height: 270)
@@ -98,6 +121,10 @@ final class AppController: ObservableObject {
         mascotScale = UserDefaults.standard.object(forKey: "mascotScale") as? Double ?? 0.75
         showTimeInMenuBar = UserDefaults.standard.object(forKey: "showTimeInMenuBar") as? Bool ?? true
         runsWhenTimeIsUp = UserDefaults.standard.object(forKey: "runsWhenTimeIsUp") as? Bool ?? true
+        alwaysOnTop = UserDefaults.standard.object(forKey: "alwaysOnTop") as? Bool ?? true
+        pauseOnSleep = UserDefaults.standard.object(forKey: "pauseOnSleep") as? Bool ?? true
+        checksForUpdates = UserDefaults.standard.object(forKey: "checksForUpdates") as? Bool ?? true
+        observeSleepAndLock()
         timer.onSessionFinished = { [weak self] in
             guard let self, self.runsWhenTimeIsUp else { return }
             self.runAcrossScreen()
@@ -142,7 +169,7 @@ final class AppController: ObservableObject {
             defer: false
         )
         panel.isFloatingPanel = true
-        panel.level = .floating
+        panel.level = alwaysOnTop ? .floating : .normal
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
@@ -225,6 +252,69 @@ final class AppController: ObservableObject {
         return dx * dx + dy * dy
     }
 
+    private func updateWalking() {
+        let walking = isDragging || runTimer != nil
+        if walking != isWalking { isWalking = walking }
+    }
+
+    // MARK: Sleep & lock
+
+    /// Optionally pause the timer when the Mac sleeps, the screens sleep or the screen locks,
+    /// so a session doesn't silently finish while you're away. It stays paused afterwards.
+    private func observeSleepAndLock() {
+        let pauseIfNeeded: (Notification) -> Void = { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.pauseOnSleep else { return }
+                self.timer.pause()
+            }
+        }
+        let workspace = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
+            workspace.addObserver(forName: name, object: nil, queue: .main, using: pauseIfNeeded)
+        }
+        DistributedNotificationCenter.default().addObserver(
+            forName: NSNotification.Name("com.apple.screenIsLocked"), object: nil, queue: .main, using: pauseIfNeeded)
+    }
+
+    // MARK: Updates
+
+    /// Asks GitHub for the latest release, at launch and once a day. Only the release
+    /// version is fetched; nothing about you or your Mac is sent.
+    func startUpdateChecks() {
+        checkForUpdates()
+        updateTimer?.invalidate()
+        updateTimer = Timer.scheduledTimer(withTimeInterval: 24 * 60 * 60, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.checkForUpdates() }
+        }
+    }
+
+    func checkForUpdates() {
+        guard checksForUpdates else { return }
+        Task {
+            var request = URLRequest(url: Self.releasesAPI)
+            request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+            guard let (data, response) = try? await URLSession.shared.data(for: request),
+                  (response as? HTTPURLResponse)?.statusCode == 200,
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let tag = json["tag_name"] as? String,
+                  let page = (json["html_url"] as? String).flatMap(URL.init(string:)) else { return }
+            let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+            availableUpdate = Self.isVersion(tag, newerThan: current) ? Update(version: tag, url: page) : nil
+        }
+    }
+
+    static func isVersion(_ candidate: String, newerThan current: String) -> Bool {
+        func parts(_ v: String) -> [Int] {
+            v.trimmingCharacters(in: CharacterSet(charactersIn: "vV")).split(separator: ".").map { Int($0) ?? 0 }
+        }
+        let a = parts(candidate), b = parts(current)
+        for i in 0..<max(a.count, b.count) {
+            let x = i < a.count ? a[i] : 0, y = i < b.count ? b[i] : 0
+            if x != y { return x > y }
+        }
+        return false
+    }
+
     // MARK: Victory run
 
     /// When time is up, the elephant dashes to the far side of its screen and back home.
@@ -278,7 +368,7 @@ final class AppController: ObservableObject {
     func openSettings() {
         if settingsWindow == nil {
             let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 340, height: 520),
+                contentRect: NSRect(x: 0, y: 0, width: 340, height: 660),
                 styleMask: [.titled, .closable],
                 backing: .buffered,
                 defer: false
