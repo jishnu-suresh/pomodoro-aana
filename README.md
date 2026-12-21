@@ -7,15 +7,17 @@ A tiny native macOS Pomodoro companion, built with SwiftUI.
 1. Open the repository's **Releases** page.
 2. Download `PomodoroAna-macOS.dmg`.
 3. Open the DMG and drag **Pomodoro ആന.app** into **Applications**.
-4. Open the app. The first launch may require Control-click → **Open**, because community builds are not signed/notarized with an Apple Developer ID yet.
+4. Open the app. Because builds are ad-hoc signed but not notarized with an Apple Developer ID yet, macOS will block the first launch. On macOS 15 (Sequoia) or later, open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. On macOS 13–14, Control-click the app and choose **Open**.
 
 The release workflow builds a universal app for Apple Silicon and Intel Macs. It runs on macOS 13 or later.
 
 ## Features in this source version
 
-- Freely draggable, transparent floating elephant companion (drag the mascot anywhere on screen)
-- Remembers the mascot window position between launches
-- Right-click the mascot for quick timer controls
+- Pixel-art elephant that floats on the desktop, with a progress ring in its belly
+- Moods for focus, paused, short break, long break (sleeping) and session complete
+- Click the elephant to start/pause, drag it anywhere, right-click for more
+- Remembers its position and pulls itself back on screen if a display is unplugged
+- Hide/show the elephant and Quit from the menu bar or the right-click menu
 - Focus, short-break and long-break cycles
 - Start/pause, reset and skip controls
 - Menu-bar countdown and quick controls
@@ -43,7 +45,7 @@ You can also run the workflow manually from **Actions → Build macOS app and pu
 
 ## Signing and Gatekeeper
 
-This workflow intentionally creates an **unsigned** build, so it does not require Apple Developer credentials. macOS may warn that Apple cannot verify the developer. For a small personal project, Control-click the app and choose **Open** on first launch. For frictionless public distribution, configure Developer ID code signing and Apple notarization using an Apple Developer Program account and GitHub Actions secrets.
+This workflow creates an **ad-hoc signed** build, so it does not require Apple Developer credentials. macOS will warn that Apple cannot verify the developer; see step 4 above. For frictionless public distribution, configure Developer ID code signing and Apple notarization using an Apple Developer Program account and GitHub Actions secrets.
 
 ## Build locally (optional)
 

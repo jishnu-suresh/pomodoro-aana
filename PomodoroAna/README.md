@@ -4,7 +4,7 @@ A tiny native macOS Pomodoro companion, built with SwiftUI.
 
 ## Included
 
-- Pixel-grid elephant mascot with gentle bobbing and blinking animation
+- Pixel-art elephant with moods per session type, gentle bobbing and blinking
 - Timer embedded in the elephant's belly
 - Focus, short-break, and long-break cycles
 - Start/pause, reset, and skip controls
@@ -23,7 +23,7 @@ A tiny native macOS Pomodoro companion, built with SwiftUI.
 4. Press **Run** and allow notifications.
 5. Open Settings from the elephant to change durations or enable launch at login.
 
-The app is configured as a menu-bar accessory (no Dock icon). The companion window floats above other windows and can be dragged by its background.
+The app is configured as a menu-bar accessory (no Dock icon). The elephant floats above other windows. Click it to start or pause, drag it to move it, and right-click it for Reset, Skip, Settings, Hide and Quit.
 
 ## Defaults
 
@@ -35,4 +35,4 @@ Settings, counters, and preferences are stored locally with `UserDefaults`. Noth
 
 ## Build note
 
-This project was authored for macOS 13+. It has not been compiled in this environment because an Apple macOS SDK/Xcode build environment is not available here. Build it in Xcode on your Mac.
+This project targets macOS 13+. GitHub Actions compiles it on every tagged release; see the top-level README.

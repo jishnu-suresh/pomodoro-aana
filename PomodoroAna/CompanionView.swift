@@ -1,152 +1,252 @@
 import SwiftUI
 import ServiceManagement
 
-private enum Ink {
+enum Ink {
     static let navy = Color(red: 0.055, green: 0.075, blue: 0.16)
     static let grey = Color(red: 0.63, green: 0.67, blue: 0.84)
     static let light = Color(red: 0.82, green: 0.85, blue: 0.98)
-    static let pink = Color(red: 1.0, green: 0.48, blue: 0.60)
+    static let shade = Color(red: 0.47, green: 0.50, blue: 0.69)
+    static let pink = Color(red: 1.0, green: 0.59, blue: 0.59)
+    static let cheek = Color(red: 1.0, green: 0.55, blue: 0.63)
+    static let cream = Color(red: 1.0, green: 0.91, blue: 0.82)
     static let green = Color(red: 0.38, green: 0.91, blue: 0.22)
+
+    static func tint(for phase: PomodoroTimer.Phase) -> Color {
+        switch phase {
+        case .focus: return green
+        case .shortBreak: return .blue
+        case .longBreak: return .purple
+        }
+    }
+}
+
+/// Which face the elephant shows. Derived from the timer so the floating elephant
+/// and the menu bar always agree.
+enum ElephantMood {
+    case focus, paused, shortBreak, longBreak, celebrating
+
+    init(timer: PomodoroTimer) {
+        if timer.isComplete && timer.phase != .focus { self = .celebrating }
+        else if timer.phase == .longBreak { self = .longBreak }
+        else if timer.phase == .shortBreak { self = .shortBreak }
+        else if timer.isRunning { self = .focus }
+        else { self = .paused }
+    }
 }
 
 struct CompanionView: View {
     @EnvironmentObject private var timer: PomodoroTimer
-    @State private var showSettings = false
+    let controller: AppController
 
     var body: some View {
         VStack(spacing: 0) {
             ElephantSprite()
-                .environmentObject(timer)
-                .frame(width: 238, height: 250)
+                .frame(width: 238, height: 240)
                 .contentShape(Rectangle())
-                .help("Drag the elephant anywhere on your screen. Use the menu-bar icon for timer controls.")
+                // Click the elephant to start or pause; drag it anywhere on screen.
+                .onTapGesture { timer.startPause() }
+                .gesture(
+                    DragGesture(minimumDistance: 3, coordinateSpace: .global)
+                        .onChanged { _ in controller.dragChanged() }
+                        .onEnded { _ in controller.dragEnded() }
+                )
+                .help("Click to start or pause. Drag to move. Right-click for more.")
                 .contextMenu {
-                    Button(timer.isRunning ? "Pause timer" : "Start timer") { timer.startPause() }
-                    Button("Reset timer") { timer.reset() }
+                    Button(timer.isRunning ? "Pause" : (timer.remaining < timer.duration ? "Resume" : "Start")) { timer.startPause() }
+                    Button("Reset") { timer.reset() }
                     Button("Skip session") { timer.skip() }
                     Divider()
-                    Button("Settings…") { showSettings = true }
+                    Button("Settings…") { controller.openSettings() }
+                    Button("Hide elephant") { controller.hideMascot() }
+                    Divider()
+                    Button("Quit Pomodoro ആന") { controller.quit() }
                 }
-            Text(timer.phase == .focus ? "YOU'VE GOT THIS!" : timer.phase.rawValue.uppercased())
-                .font(.system(size: 8, weight: .black, design: .monospaced))
+            Text(caption)
+                .font(.system(size: 9, weight: .black, design: .monospaced))
                 .tracking(1.1)
-                .foregroundStyle(Ink.navy.opacity(0.7))
-                .padding(.top, -2)
+                .foregroundStyle(.white)
+                .shadow(color: Ink.navy.opacity(0.8), radius: 1)
+                .padding(.top, 2)
         }
         .padding(4)
         .frame(width: 246, height: 270)
         .background(Color.clear)
-        .sheet(isPresented: $showSettings) { SettingsView().environmentObject(timer) }
-        .onAppear { timer.requestNotificationPermission() }
     }
 
+    private var caption: String {
+        switch ElephantMood(timer: timer) {
+        case .focus: return "YOU'VE GOT THIS!"
+        case .paused: return "CLICK ME TO FOCUS"
+        case .shortBreak: return "SHORT BREAK"
+        case .longBreak: return "LONG BREAK"
+        case .celebrating: return "SESSION COMPLETE!"
+        }
+    }
 }
 
-/// A deliberately low-resolution sprite drawn on a fixed pixel grid. The subtle bob/blink
-/// keeps it lively without shipping a large image or animation framework.
+/// Pixel-art elephant drawn from fixed grids, with a progress ring in its belly.
 struct ElephantSprite: View {
     @EnvironmentObject private var timer: PomodoroTimer
     @State private var blink = false
     @State private var bob = false
-    private let pixels: [String] = [
-        "........RR....RR........",
-        ".......RLLR..RLLR.......",
-        "......RLLLLRRLLLLR......",
-        ".....RLLLLLLLLLLLLR.....",
-        "....RLLLLLLLLLLLLLLR....",
-        "...RLLLLLLLLLLLLLLLLR...",
-        "..RLLLLLLLLLLLLLLLLLLR..",
-        ".RLLLLLLLLLLLLLLLLLLLLR.",
-        ".RLLLPPPLLLLLLLLPPPLLR..",
-        "RLLLPPPPPLLLLLLPPPPPLLR.",
-        "RLLLPPPPPLLLLLLPPPPPLLLR",
-        "RLLLLLLLLLLLLLLLLLLLLLLR",
-        "RLLLLLLLLLNNNNLLLLLLLLLR",
-        "RLLLLLLLLLNNNNLLLLLLLLLR",
-        ".RLLLLLLLLNNNNLLLLLLLLR.",
-        "..RRLLLLLLNNNNLLLLLLRR..",
-        "...RLLLLLNNNNNNLLLLR....",
-        "....RLLLLNNNNNNLLLR.....",
-        ".....RRLLNNNNNNLRR......",
-        "......RLLLLLLLLR........",
-        ".....RLLLLLLLLLLR.......",
-        "....RLLLLLLLLLLLLR......",
-        "...RLLLR......RLLLR.....",
-        "..RRRRR........RRRRR...."
-    ]
+
+    private static let gridW: CGFloat = 48, gridH: CGFloat = 46
+    private static let belly = CGPoint(x: 24, y: 34)
+    private static let bellyRadius: CGFloat = 8
+    private static let eyes: [CGFloat] = [18, 30]
+    private static let eyeRow: CGFloat = 15
 
     var body: some View {
-        VStack(spacing: 0) {
-            Canvas { context, size in
-                let gridW: CGFloat = 24, gridH: CGFloat = 24
-                let cell = min(size.width / gridW, size.height / gridH)
-                let origin = CGPoint(x: (size.width - cell * gridW) / 2, y: (size.height - cell * gridH) / 2)
-                for (y, row) in pixels.enumerated() {
-                    for (x, char) in row.enumerated() {
-                        guard let color = pixelColor(char) else { continue }
-                        let rect = CGRect(x: origin.x + CGFloat(x) * cell, y: origin.y + CGFloat(y) * cell, width: cell + 0.4, height: cell + 0.4)
-                        context.fill(Path(rect), with: .color(color))
+        let mood = ElephantMood(timer: timer)
+        GeometryReader { geo in
+            let cell = min(geo.size.width / Self.gridW, geo.size.height / Self.gridH)
+            let origin = CGPoint(x: (geo.size.width - cell * Self.gridW) / 2,
+                                 y: (geo.size.height - cell * Self.gridH) / 2)
+            ZStack(alignment: .topLeading) {
+                Canvas { context, _ in
+                    drawGrid(ElephantPixels.body, in: &context, origin: origin, cell: cell)
+                    drawEyes(mood: mood, in: &context, origin: origin, cell: cell)
+                    drawBelly(mood: mood, in: &context, origin: origin, cell: cell)
+                    drawGrid(ElephantPixels.arms, in: &context, origin: origin, cell: cell)
+                }
+                // Timer text sits in the belly ring.
+                VStack(spacing: 0) {
+                    if mood == .celebrating {
+                        Text("★").font(.system(size: 18, weight: .black)).foregroundStyle(.yellow)
                     }
+                    Text(timer.formattedTime)
+                        .font(.system(size: mood == .celebrating ? 12 : 17, weight: .black, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(.white)
                 }
-                // Eyes and the small curled trunk are crisp pixel blocks.
-                let eyeY = origin.y + 9 * cell
-                let eyeSize = cell * 1.35
-                for eyeX in [origin.x + 7 * cell, origin.x + 16 * cell] {
-                    let eyeRect = CGRect(x: eyeX, y: eyeY, width: eyeSize, height: blink ? cell * 0.35 : eyeSize * 1.5)
-                    context.fill(Path(eyeRect), with: .color(Ink.navy))
-                    if !blink {
-                        context.fill(Path(CGRect(x: eyeX + cell * 0.25, y: eyeY + cell * 0.2, width: cell * 0.35, height: cell * 0.35)), with: .color(.white))
-                    }
-                }
-                // Trunk pixels
-                let trunk = [(11,11),(12,11),(12,12),(12,13),(13,13),(13,14),(13,15)]
-                for (x,y) in trunk {
-                    context.fill(Path(CGRect(x: origin.x + CGFloat(x)*cell, y: origin.y + CGFloat(y)*cell, width: cell, height: cell)), with: .color(Ink.grey))
-                }
+                .frame(width: cell * Self.bellyRadius * 2, height: cell * Self.bellyRadius * 2)
+                .position(x: origin.x + Self.belly.x * cell, y: origin.y + (Self.belly.y + 0.6) * cell)
+
+                decoration(mood: mood)
+                    .position(x: origin.x + 8 * cell, y: origin.y + 4 * cell)
             }
-            .frame(width: 218, height: 218)
-            .offset(y: bob ? -2 : 2)
-            .overlay(alignment: .bottom) {
-                VStack(spacing: 2) {
-                    Text(timer.phase == .focus ? "FOCUSING" : timer.phase.rawValue.uppercased())
-                        .font(.system(size: 7, weight: .black, design: .monospaced)).tracking(1).foregroundStyle(.white.opacity(0.7))
-                    Text(timer.formattedTime).font(.system(size: 21, weight: .black, design: .monospaced)).monospacedDigit().foregroundStyle(.white)
-                }
-                .padding(.vertical, 10).frame(width: 100, height: 67)
-                .background(Ink.navy, in: RoundedRectangle(cornerRadius: 13))
-                .overlay(RoundedRectangle(cornerRadius: 13).stroke(phaseTint, lineWidth: 4))
-                .offset(y: -14)
-            }
-            if timer.phase == .longBreak { Text("z z z").font(.system(size: 14, weight: .black, design: .rounded)).foregroundStyle(Ink.navy) }
-            else if timer.isComplete { Text("✦  YAY!  ✦").font(.system(size: 11, weight: .black, design: .rounded)).foregroundStyle(.orange) }
         }
+        .offset(y: bob ? -1.5 : 1.5)
         .onAppear {
-            withAnimation(.easeInOut(duration: 1.3).repeatForever(autoreverses: true)) { bob = true }
-            Timer.scheduledTimer(withTimeInterval: 3.8, repeats: true) { _ in
-                withAnimation(.easeInOut(duration: 0.12)) { blink = true }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) { withAnimation { blink = false } }
+            withAnimation(.easeInOut(duration: mood == .longBreak ? 2.4 : 1.3).repeatForever(autoreverses: true)) { bob = true }
+        }
+        .task {
+            // Blink every few seconds; cancelled automatically if the view goes away.
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 3_800_000_000)
+                blink = true
+                try? await Task.sleep(nanoseconds: 160_000_000)
+                blink = false
             }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Pomodoro elephant, \(timer.phase.rawValue), \(timer.formattedTime) remaining")
     }
-    private func pixelColor(_ c: Character) -> Color? {
-        switch c { case "R", "N": return Ink.navy; case "L": return Ink.grey; case "P": return Ink.pink; default: return nil }
+
+    @ViewBuilder private func decoration(mood: ElephantMood) -> some View {
+        switch mood {
+        case .longBreak:
+            Text("z Z z").font(.system(size: 15, weight: .black, design: .rounded)).foregroundStyle(.white)
+                .shadow(color: Ink.navy, radius: 1)
+        case .celebrating:
+            Text("✦ ✧ ✦").font(.system(size: 16, weight: .black)).foregroundStyle(.orange)
+        case .focus:
+            Text("✦").font(.system(size: 14, weight: .black)).foregroundStyle(.yellow)
+        case .shortBreak:
+            Text("♪").font(.system(size: 16, weight: .black)).foregroundStyle(.yellow)
+        case .paused:
+            EmptyView()
+        }
     }
-    private var phaseTint: Color {
-        switch timer.phase { case .focus: return Ink.green; case .shortBreak: return .cyan; case .longBreak: return .purple }
+
+    private func drawGrid(_ rows: [String], in context: inout GraphicsContext, origin: CGPoint, cell: CGFloat) {
+        for (y, row) in rows.enumerated() {
+            for (x, char) in row.enumerated() {
+                guard let color = pixelColor(char) else { continue }
+                fillCell(x: CGFloat(x), y: CGFloat(y), color: color, in: &context, origin: origin, cell: cell)
+            }
+        }
+    }
+
+    private func fillCell(x: CGFloat, y: CGFloat, color: Color, in context: inout GraphicsContext, origin: CGPoint, cell: CGFloat) {
+        // A hair of overlap avoids hairline gaps between cells at fractional scales.
+        let rect = CGRect(x: origin.x + x * cell, y: origin.y + y * cell, width: cell + 0.3, height: cell + 0.3)
+        context.fill(Path(rect), with: .color(color))
+    }
+
+    private func drawEyes(mood: ElephantMood, in context: inout GraphicsContext, origin: CGPoint, cell: CGFloat) {
+        // Offsets are for the left eye; the right eye is mirrored around the eye's 2-pixel centre.
+        let dark: [(CGFloat, CGFloat)]
+        var highlight: [(CGFloat, CGFloat)] = []
+        if blink && mood != .longBreak && mood != .shortBreak && mood != .celebrating {
+            dark = [(-1, 0), (0, 0), (1, 0), (2, 0)]
+        } else {
+            switch mood {
+            case .shortBreak, .celebrating:   // happy ^ ^
+                dark = [(-1, 0), (0, -1), (1, -1), (2, 0)]
+            case .longBreak:                  // sleeping, eyes closed
+                dark = [(-1, 0), (0, 1), (1, 1), (2, 0)]
+            case .focus:                      // determined, with slanted brows
+                dark = [(0, 0), (1, 0), (0, 1), (1, 1), (-1, -3), (0, -2), (1, -2), (2, -1)]
+                highlight = [(0, 0)]
+            case .paused:                     // round, attentive
+                dark = [(0, -1), (1, -1), (0, 0), (1, 0), (0, 1), (1, 1)]
+                highlight = [(0, -1)]
+            }
+        }
+        for (i, eyeX) in Self.eyes.enumerated() {
+            let mirror = i == 1
+            for (dx, dy) in dark {
+                fillCell(x: eyeX + (mirror ? 1 - dx : dx), y: Self.eyeRow + dy, color: Ink.navy, in: &context, origin: origin, cell: cell)
+            }
+            for (dx, dy) in highlight {
+                fillCell(x: eyeX + (mirror ? 1 - dx : dx), y: Self.eyeRow + dy, color: .white, in: &context, origin: origin, cell: cell)
+            }
+        }
+    }
+
+    private func drawBelly(mood: ElephantMood, in context: inout GraphicsContext, origin: CGPoint, cell: CGFloat) {
+        let center = CGPoint(x: origin.x + Self.belly.x * cell, y: origin.y + Self.belly.y * cell)
+        let radius = Self.bellyRadius * cell
+        let disc = Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
+        context.fill(disc, with: .color(Ink.navy))
+        let ringWidth = cell * 1.3
+        let ringRadius = radius - ringWidth / 2
+        var track = Path()
+        track.addArc(center: center, radius: ringRadius, startAngle: .degrees(0), endAngle: .degrees(360), clockwise: false)
+        context.stroke(track, with: .color(.white.opacity(0.15)), lineWidth: ringWidth)
+        // Ring drains clockwise from 12 o'clock as the session runs out.
+        let remaining = mood == .celebrating ? 1 : 1 - timer.progress
+        var arc = Path()
+        arc.addArc(center: center, radius: ringRadius, startAngle: .degrees(-90),
+                   endAngle: .degrees(-90 + 360 * remaining), clockwise: false)
+        context.stroke(arc, with: .color(mood == .celebrating ? .orange : Ink.tint(for: timer.phase)),
+                       style: StrokeStyle(lineWidth: ringWidth, lineCap: .butt))
+    }
+
+    private func pixelColor(_ c: Character) -> Color? {
+        switch c {
+        case "O": return Ink.navy
+        case "G": return Ink.grey
+        case "L": return Ink.light
+        case "S": return Ink.shade
+        case "P": return Ink.pink
+        case "C": return Ink.cheek
+        case "W": return Ink.cream
+        default: return nil
+        }
     }
 }
 
 struct SettingsView: View {
     @EnvironmentObject private var timer: PomodoroTimer
-    @Environment(\.dismiss) private var dismiss
+    var onDone: () -> Void = {}
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var loginError: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack { Text("Settings").font(.title2.bold()); Spacer(); Button("Done") { dismiss() }.keyboardShortcut(.defaultAction) }
+            HStack { Text("Settings").font(.title2.bold()); Spacer(); Button("Done") { onDone() }.keyboardShortcut(.defaultAction) }
             Text("SESSION LENGTHS").font(.caption.bold()).foregroundStyle(.secondary)
             durationRow("Focus", value: $timer.focusMinutes, range: 5...90)
             durationRow("Short break", value: $timer.shortBreakMinutes, range: 1...30)
@@ -160,6 +260,7 @@ struct SettingsView: View {
         }
         .padding(20).frame(width: 310)
     }
+
     private func durationRow(_ title: String, value: Binding<Int>, range: ClosedRange<Int>) -> some View {
         HStack {
             Text(title)
@@ -170,28 +271,59 @@ struct SettingsView: View {
     }
 }
 
-struct PillStyle: ButtonStyle {
-    let fill: Color; let foreground: Color
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.system(size: 11, weight: .bold, design: .rounded)).foregroundStyle(foreground)
-            .padding(.horizontal, 10).padding(.vertical, 9)
-            .background(fill.opacity(configuration.isPressed ? 0.65 : 1), in: Capsule())
-            .scaleEffect(configuration.isPressed ? 0.96 : 1)
-    }
-}
-
+/// The menu-bar popover, laid out after the mockup: header, big countdown,
+/// progress bar, actions, and a footer with the session count.
 struct MenuBarPanel: View {
     @EnvironmentObject private var timer: PomodoroTimer
-    @Environment(\.openWindow) private var openWindow
+    @ObservedObject var controller: AppController
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack { Text("🐘  Pomodoro ആന").font(.headline); Spacer(); Text(timer.phase.rawValue.uppercased()).font(.caption2.bold()).foregroundStyle(.secondary) }
-            Text(timer.formattedTime).font(.system(size: 34, weight: .black, design: .monospaced)).frame(maxWidth: .infinity)
-            ProgressView(value: timer.progress).tint(.green)
-            HStack { Button(timer.isRunning ? "Pause" : "Start") { timer.startPause() }; Button("Reset") { timer.reset() }; Button("Skip") { timer.skip() } }.buttonStyle(.bordered)
-            Button("Show elephant") { openWindow(id: "companion") }.frame(maxWidth: .infinity, alignment: .leading)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("🐘  Pomodoro ആന").font(.headline)
+                Spacer()
+                Text(timer.phase.rawValue.uppercased())
+                    .font(.caption.bold())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(Ink.tint(for: timer.phase), in: Capsule())
+            }
+            Text(timer.formattedTime)
+                .font(.system(size: 40, weight: .black, design: .monospaced))
+                .monospacedDigit()
+                .frame(maxWidth: .infinity)
+            ProgressView(value: timer.progress).tint(Ink.tint(for: timer.phase))
             Divider()
-            Text("Today: \(timer.todayFocusSessions) focus sessions · Session \(timer.sessionNumber) of 4").font(.caption).foregroundStyle(.secondary)
-        }.padding(14).frame(width: 270)
+            row(timer.isRunning ? "Pause" : (timer.remaining < timer.duration ? "Resume" : "Start"),
+                icon: timer.isRunning ? "pause.fill" : "play.fill") { timer.startPause() }
+            row("Reset", icon: "arrow.counterclockwise") { timer.reset() }
+            row("Skip", icon: "forward.end.fill") { timer.skip() }
+            row("Settings…", icon: "gearshape.fill") { controller.openSettings() }
+            row(controller.isMascotVisible ? "Hide elephant" : "Show elephant",
+                icon: controller.isMascotVisible ? "eye.slash" : "eye") { controller.toggleMascot() }
+            Divider()
+            row("Quit", icon: "rectangle.portrait.and.arrow.right") { controller.quit() }
+            Divider()
+            Text("Session \(timer.sessionNumber) of 4 · Next: \(timer.nextUpDescription)")
+                .font(.caption).foregroundStyle(.secondary)
+            Text("Today: \(timer.todayFocusSessions) focus sessions")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(14)
+        .frame(width: 270)
+        .onAppear { timer.rolloverDayIfNeeded() }
+    }
+
+    private func row(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon).frame(width: 18)
+                Text(title)
+                Spacer()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.vertical, 2)
     }
 }

@@ -38,6 +38,10 @@ final class PomodoroTimer: ObservableObject {
         }
         todayFocusSessions = d.integer(forKey: "todayFocusSessions")
         completedFocusSessions = d.integer(forKey: "completedFocusSessions")
+        // Reset "today" at midnight even if the app stays open overnight.
+        NotificationCenter.default.addObserver(forName: .NSCalendarDayChanged, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.rolloverDayIfNeeded() }
+        }
     }
 
     var duration: TimeInterval {
@@ -54,6 +58,14 @@ final class PomodoroTimer: ObservableObject {
     var menuBarTime: String { formattedTime }
     var progress: Double { duration > 0 ? min(1, max(0, 1 - remaining / duration)) : 0 }
     var sessionNumber: Int { completedFocusSessions % 4 + 1 }
+    /// True when finishing the current focus session will earn a long break.
+    private var nextBreakIsLong: Bool { (completedFocusSessions + 1).isMultiple(of: 4) }
+    var nextUpDescription: String {
+        switch phase {
+        case .focus: return nextBreakIsLong ? "\(longBreakMinutes) min long break" : "\(shortBreakMinutes) min break"
+        case .shortBreak, .longBreak: return "\(focusMinutes) min focus"
+        }
+    }
 
     func startPause() { isRunning ? pause() : start() }
     func start() {
@@ -109,15 +121,28 @@ final class PomodoroTimer: ObservableObject {
             advancePhase(completedNaturally: true)
         }
     }
+    func rolloverDayIfNeeded() {
+        let today = Self.dayKey(Date())
+        guard defaults.string(forKey: "statsDay") != today else { return }
+        defaults.set(today, forKey: "statsDay")
+        todayFocusSessions = 0
+        defaults.set(0, forKey: "todayFocusSessions")
+    }
+
     private func advancePhase(completedNaturally: Bool) {
         if phase == .focus {
             if completedNaturally {
+                rolloverDayIfNeeded()
                 completedFocusSessions += 1
                 todayFocusSessions += 1
                 defaults.set(completedFocusSessions, forKey: "completedFocusSessions")
                 defaults.set(todayFocusSessions, forKey: "todayFocusSessions")
+                // Only a naturally finished 4th focus session earns the long break;
+                // skipping a focus session always leads to a short break.
+                phase = completedFocusSessions.isMultiple(of: 4) ? .longBreak : .shortBreak
+            } else {
+                phase = .shortBreak
             }
-            phase = completedFocusSessions > 0 && completedFocusSessions.isMultiple(of: 4) ? .longBreak : .shortBreak
         } else {
             phase = .focus
         }

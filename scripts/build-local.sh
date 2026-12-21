@@ -9,4 +9,5 @@ xcodebuild \
   -derivedDataPath build \
   CODE_SIGNING_ALLOWED=NO \
   build
+codesign --force --deep --sign - build/Build/Products/Release/PomodoroAna.app
 printf '\nBuilt app: %s\n' "$PWD/build/Build/Products/Release/PomodoroAna.app"
