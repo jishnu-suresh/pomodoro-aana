@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Carbon.HIToolbox
 
 @main
 struct PomodoroAnaApp: App {
@@ -37,6 +38,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
         controller.timer.requestNotificationPermission()
         controller.showMascot()
+        let modifiers = controlKey | optionKey
+        HotKeys.shared.register(keyCode: kVK_ANSI_P, modifiers: modifiers, id: 1) { [weak controller] in
+            Task { @MainActor in controller?.timer.startPause() }
+        }
+        HotKeys.shared.register(keyCode: kVK_ANSI_E, modifiers: modifiers, id: 2) { [weak controller] in
+            Task { @MainActor in controller?.toggleMascot() }
+        }
     }
 
     /// Opening the app again (from Finder, Spotlight or Launchpad) always brings the elephant back.
@@ -196,7 +204,7 @@ final class AppController: ObservableObject {
     func openSettings() {
         if settingsWindow == nil {
             let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 310, height: 380),
+                contentRect: NSRect(x: 0, y: 0, width: 340, height: 520),
                 styleMask: [.titled, .closable],
                 backing: .buffered,
                 defer: false

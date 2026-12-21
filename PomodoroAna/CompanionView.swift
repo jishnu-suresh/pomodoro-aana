@@ -84,7 +84,7 @@ struct CompanionView: View {
     private var caption: String {
         switch ElephantMood(timer: timer) {
         case .focus: return "YOU'VE GOT THIS!"
-        case .paused: return "CLICK ME TO FOCUS"
+        case .paused: return timer.goalReached ? "DAILY GOAL DONE! ♥" : "CLICK ME TO FOCUS"
         case .shortBreak: return "SHORT BREAK"
         case .longBreak: return "LONG BREAK"
         case .celebrating: return "SESSION COMPLETE!"
@@ -267,6 +267,18 @@ struct SettingsView: View {
             }
             .pickerStyle(.segmented)
             Toggle("Show countdown in the menu bar", isOn: $controller.showTimeInMenuBar)
+            Text("GOAL & SOUND").font(.caption.bold()).foregroundStyle(.secondary)
+            durationRow("Daily goal", value: $timer.dailyGoal, range: 1...20, unit: "sessions")
+            HStack {
+                Picker("Session-end sound", selection: $timer.soundName) {
+                    ForEach(PomodoroTimer.soundChoices, id: \.self) { Text($0).tag($0) }
+                }
+                Button { timer.playSound() } label: { Image(systemName: "speaker.wave.2.fill") }
+                    .help("Preview")
+            }
+            Toggle("Mute sounds", isOn: $timer.isMuted)
+            Text("Shortcuts: \(Shortcut.startPauseLabel) start/pause · \(Shortcut.toggleElephantLabel) show/hide elephant")
+                .font(.caption).foregroundStyle(.secondary)
             Toggle("Launch at login", isOn: $launchAtLogin).onChange(of: launchAtLogin) { enabled in
                 do { if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }; loginError = nil }
                 catch { loginError = error.localizedDescription; launchAtLogin = SMAppService.mainApp.status == .enabled }
@@ -274,14 +286,14 @@ struct SettingsView: View {
             if let loginError { Text(loginError).font(.caption).foregroundStyle(.red) }
             Text("Changing durations updates the current timer when it is paused.").font(.caption).foregroundStyle(.secondary)
         }
-        .padding(20).frame(width: 310)
+        .padding(20).frame(width: 340)
     }
 
-    private func durationRow(_ title: String, value: Binding<Int>, range: ClosedRange<Int>) -> some View {
+    private func durationRow(_ title: String, value: Binding<Int>, range: ClosedRange<Int>, unit: String = "min") -> some View {
         HStack {
             Text(title)
             Spacer()
-            Stepper("\(value.wrappedValue) min", value: value, in: range).frame(width: 150)
+            Stepper("\(value.wrappedValue) \(unit)", value: value, in: range).frame(width: 150)
         }
         .onChange(of: value.wrappedValue) { _ in timer.updateDurations() }
     }
@@ -311,19 +323,31 @@ struct MenuBarPanel: View {
             ProgressView(value: timer.progress).tint(Ink.tint(for: timer.phase))
             Divider()
             row(timer.isRunning ? "Pause" : (timer.remaining < timer.duration ? "Resume" : "Start"),
-                icon: timer.isRunning ? "pause.fill" : "play.fill") { timer.startPause() }
+                icon: timer.isRunning ? "pause.fill" : "play.fill", shortcut: Shortcut.startPauseLabel) { timer.startPause() }
             row("Reset", icon: "arrow.counterclockwise") { timer.reset() }
             row("Skip", icon: "forward.end.fill") { timer.skip() }
             row("Settings…", icon: "gearshape.fill") { controller.openSettings() }
             row(controller.isMascotVisible ? "Hide elephant" : "Show elephant",
-                icon: controller.isMascotVisible ? "eye.slash" : "eye") { controller.toggleMascot() }
+                icon: controller.isMascotVisible ? "eye.slash" : "eye", shortcut: Shortcut.toggleElephantLabel) { controller.toggleMascot() }
+            row(timer.isMuted ? "Unmute sounds" : "Mute sounds",
+                icon: timer.isMuted ? "speaker.wave.2" : "speaker.slash") { timer.isMuted.toggle() }
             Divider()
             row("Quit", icon: "rectangle.portrait.and.arrow.right") { controller.quit() }
             Divider()
             Text("Session \(timer.sessionNumber) of 4 · Next: \(timer.nextUpDescription)")
                 .font(.caption).foregroundStyle(.secondary)
-            Text("Today: \(timer.todayFocusSessions) focus sessions")
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("Today: \(timer.todayFocusSessions) of \(timer.dailyGoal) sessions · \(timer.todayFocusMinutes) min")
+                    Spacer()
+                    if timer.streakDays > 0 { Text("🔥 \(timer.streakDays) day\(timer.streakDays == 1 ? "" : "s")") }
+                }
                 .font(.caption).foregroundStyle(.secondary)
+                ProgressView(value: timer.goalProgress).tint(timer.goalReached ? .orange : .accentColor)
+                if timer.goalReached {
+                    Text("Daily goal reached. The elephant is proud of you 🐘").font(.caption2).foregroundStyle(.orange)
+                }
+            }
             Text("© 2026 Jishnu Suresh · v\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1")")
                 .font(.caption2).foregroundStyle(.tertiary)
                 .frame(maxWidth: .infinity, alignment: .center)
@@ -333,12 +357,13 @@ struct MenuBarPanel: View {
         .onAppear { timer.rolloverDayIfNeeded() }
     }
 
-    private func row(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+    private func row(_ title: String, icon: String, shortcut: String? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
                 Image(systemName: icon).frame(width: 18)
                 Text(title)
                 Spacer()
+                if let shortcut { Text(shortcut).font(.caption).foregroundStyle(.tertiary) }
             }
             .contentShape(Rectangle())
         }

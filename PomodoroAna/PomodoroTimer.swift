@@ -1,6 +1,7 @@
 import Foundation
 import Combine
 import UserNotifications
+import AppKit
 
 @MainActor
 final class PomodoroTimer: ObservableObject {
@@ -20,6 +21,15 @@ final class PomodoroTimer: ObservableObject {
     @Published var focusMinutes: Int { didSet { UserDefaults.standard.set(focusMinutes, forKey: "focusMinutes") } }
     @Published var shortBreakMinutes: Int { didSet { UserDefaults.standard.set(shortBreakMinutes, forKey: "shortBreakMinutes") } }
     @Published var longBreakMinutes: Int { didSet { UserDefaults.standard.set(longBreakMinutes, forKey: "longBreakMinutes") } }
+    @Published var dailyGoal: Int { didSet { UserDefaults.standard.set(dailyGoal, forKey: "dailyGoal") } }
+    /// Name of a built-in macOS sound, or "None" to stay silent.
+    @Published var soundName: String { didSet { UserDefaults.standard.set(soundName, forKey: "soundName") } }
+    @Published var isMuted: Bool { didSet { UserDefaults.standard.set(isMuted, forKey: "isMuted") } }
+    /// Focus sessions and focus minutes per day ("yyyy-MM-dd"), kept for about a year.
+    @Published private(set) var sessionHistory: [String: Int]
+    @Published private(set) var minuteHistory: [String: Int]
+
+    static let soundChoices = ["Glass", "Hero", "Purr", "Ping", "Submarine", "Funk", "None"]
 
     private var endDate: Date?
     private var ticker: Timer?
@@ -38,6 +48,11 @@ final class PomodoroTimer: ObservableObject {
         }
         todayFocusSessions = d.integer(forKey: "todayFocusSessions")
         completedFocusSessions = d.integer(forKey: "completedFocusSessions")
+        dailyGoal = d.object(forKey: "dailyGoal") as? Int ?? 8
+        soundName = d.string(forKey: "soundName") ?? "Glass"
+        isMuted = d.bool(forKey: "isMuted")
+        sessionHistory = d.dictionary(forKey: "sessionHistory") as? [String: Int] ?? [:]
+        minuteHistory = d.dictionary(forKey: "minuteHistory") as? [String: Int] ?? [:]
         // Reset "today" at midnight even if the app stays open overnight.
         NotificationCenter.default.addObserver(forName: .NSCalendarDayChanged, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.rolloverDayIfNeeded() }
@@ -58,6 +73,50 @@ final class PomodoroTimer: ObservableObject {
     var menuBarTime: String { formattedTime }
     var progress: Double { duration > 0 ? min(1, max(0, 1 - remaining / duration)) : 0 }
     var sessionNumber: Int { completedFocusSessions % 4 + 1 }
+
+    // MARK: Stats
+
+    var todayFocusMinutes: Int { minuteHistory[Self.dayKey(Date())] ?? 0 }
+    var goalProgress: Double { dailyGoal > 0 ? min(1, Double(todayFocusSessions) / Double(dailyGoal)) : 0 }
+    var goalReached: Bool { dailyGoal > 0 && todayFocusSessions >= dailyGoal }
+    /// Consecutive days with at least one finished focus session, ending today
+    /// (or yesterday, so the streak isn't shown as broken before you start today).
+    var streakDays: Int {
+        let calendar = Calendar.current
+        var day = Date()
+        if (sessionHistory[Self.dayKey(day)] ?? 0) == 0 {
+            day = calendar.date(byAdding: .day, value: -1, to: day) ?? day
+        }
+        var streak = 0
+        while (sessionHistory[Self.dayKey(day)] ?? 0) > 0 {
+            streak += 1
+            guard let previous = calendar.date(byAdding: .day, value: -1, to: day) else { break }
+            day = previous
+        }
+        return streak
+    }
+
+    private func recordFocusSession() {
+        let today = Self.dayKey(Date())
+        sessionHistory[today, default: 0] += 1
+        minuteHistory[today, default: 0] += focusMinutes
+        // Keep roughly a year of history.
+        if sessionHistory.count > 400, let cutoff = Calendar.current.date(byAdding: .day, value: -370, to: Date()) {
+            let cutoffKey = Self.dayKey(cutoff)
+            sessionHistory = sessionHistory.filter { $0.key >= cutoffKey }
+            minuteHistory = minuteHistory.filter { $0.key >= cutoffKey }
+        }
+        defaults.set(sessionHistory, forKey: "sessionHistory")
+        defaults.set(minuteHistory, forKey: "minuteHistory")
+    }
+
+    // MARK: Sound
+
+    func playSound(named name: String? = nil) {
+        let name = name ?? soundName
+        guard name != "None" else { return }
+        NSSound(named: NSSound.Name(name))?.play()
+    }
     /// True when finishing the current focus session will earn a long break.
     private var nextBreakIsLong: Bool { (completedFocusSessions + 1).isMultiple(of: 4) }
     var nextUpDescription: String {
@@ -118,6 +177,7 @@ final class PomodoroTimer: ObservableObject {
             pause()
             isComplete = true
             notify(finished: finishedPhase)
+            if !isMuted { playSound() }
             advancePhase(completedNaturally: true)
         }
     }
@@ -135,6 +195,7 @@ final class PomodoroTimer: ObservableObject {
                 rolloverDayIfNeeded()
                 completedFocusSessions += 1
                 todayFocusSessions += 1
+                recordFocusSession()
                 defaults.set(completedFocusSessions, forKey: "completedFocusSessions")
                 defaults.set(todayFocusSessions, forKey: "todayFocusSessions")
                 // Only a naturally finished 4th focus session earns the long break;
@@ -152,7 +213,7 @@ final class PomodoroTimer: ObservableObject {
         let content = UNMutableNotificationContent()
         content.title = "Pomodoro ആന 🐘"
         content.body = finished == .focus ? "Lovely work! Time for a break." : "Break's over. Ready to focus?"
-        content.sound = .default
+        content.sound = nil   // the app plays its own chosen sound
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
     }
     private static func dayKey(_ date: Date) -> String {
