@@ -398,6 +398,8 @@ struct SettingsView: View {
             .pickerStyle(.segmented)
             Toggle("Show countdown in the menu bar", isOn: $controller.showTimeInMenuBar)
             Toggle("Spray water when time is up", isOn: $controller.spraysWhenTimeIsUp)
+            Toggle("Start breaks automatically", isOn: $timer.autoStartBreaks)
+            Toggle("Start focus automatically after a break", isOn: $timer.autoStartFocus)
             Toggle("Keep the elephant above other windows", isOn: $controller.alwaysOnTop)
             Toggle("Pause when the Mac sleeps or locks", isOn: $controller.pauseOnSleep)
             Toggle("Check GitHub for new versions", isOn: $controller.checksForUpdates)
@@ -502,6 +504,7 @@ struct MenuBarPanel: View {
                     Text("Daily goal reached. The elephant is proud of you 🐘").font(.caption2).foregroundStyle(.orange)
                 }
             }
+            WeekSummary(days: timer.lastSevenDays, goal: timer.dailyGoal)
             Text("© 2026 Jishnu Suresh · v\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1")")
                 .font(.caption2).foregroundStyle(.tertiary)
                 .frame(maxWidth: .infinity, alignment: .center)
@@ -523,5 +526,36 @@ struct MenuBarPanel: View {
         }
         .buttonStyle(.plain)
         .padding(.vertical, 2)
+    }
+}
+
+/// Seven small bars (sessions per day, oldest on the left) with the week's totals.
+struct WeekSummary: View {
+    let days: [(label: String, sessions: Int, minutes: Int, isToday: Bool)]
+    let goal: Int
+
+    var body: some View {
+        let peak = max(days.map(\.sessions).max() ?? 0, goal, 1)
+        let totalSessions = days.reduce(0) { $0 + $1.sessions }
+        let totalMinutes = days.reduce(0) { $0 + $1.minutes }
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Last 7 days: \(totalSessions) sessions · \(totalMinutes / 60) h \(totalMinutes % 60) min")
+                .font(.caption).foregroundStyle(.secondary)
+            HStack(alignment: .bottom, spacing: 6) {
+                ForEach(Array(days.enumerated()), id: \.offset) { _, day in
+                    VStack(spacing: 2) {
+                        RoundedRectangle(cornerRadius: 2)
+                            .fill(day.sessions >= goal ? Color.orange : (day.isToday ? Ink.green : Color.secondary.opacity(0.5)))
+                            .frame(height: max(2, 34 * CGFloat(day.sessions) / CGFloat(peak)))
+                            .help("\(day.sessions) sessions, \(day.minutes) min")
+                        Text(day.label)
+                            .font(.system(size: 9, weight: day.isToday ? .bold : .regular))
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+            .frame(height: 48, alignment: .bottom)
+        }
     }
 }

@@ -21,6 +21,8 @@ final class PomodoroTimer: ObservableObject {
     @Published var focusMinutes: Int { didSet { UserDefaults.standard.set(focusMinutes, forKey: "focusMinutes") } }
     @Published var shortBreakMinutes: Int { didSet { UserDefaults.standard.set(shortBreakMinutes, forKey: "shortBreakMinutes") } }
     @Published var longBreakMinutes: Int { didSet { UserDefaults.standard.set(longBreakMinutes, forKey: "longBreakMinutes") } }
+    @Published var autoStartBreaks: Bool { didSet { UserDefaults.standard.set(autoStartBreaks, forKey: "autoStartBreaks") } }
+    @Published var autoStartFocus: Bool { didSet { UserDefaults.standard.set(autoStartFocus, forKey: "autoStartFocus") } }
     @Published var longBreakEvery: Int { didSet { UserDefaults.standard.set(longBreakEvery, forKey: "longBreakEvery") } }
     @Published var dailyGoal: Int { didSet { UserDefaults.standard.set(dailyGoal, forKey: "dailyGoal") } }
     /// Name of a built-in macOS sound, or "None" to stay silent.
@@ -53,6 +55,8 @@ final class PomodoroTimer: ObservableObject {
         completedFocusSessions = d.integer(forKey: "completedFocusSessions")
         dailyGoal = d.object(forKey: "dailyGoal") as? Int ?? 8
         longBreakEvery = d.object(forKey: "longBreakEvery") as? Int ?? 4
+        autoStartBreaks = d.bool(forKey: "autoStartBreaks")
+        autoStartFocus = d.bool(forKey: "autoStartFocus")
         soundName = d.string(forKey: "soundName") ?? "Glass"
         isMuted = d.bool(forKey: "isMuted")
         sessionHistory = d.dictionary(forKey: "sessionHistory") as? [String: Int] ?? [:]
@@ -98,6 +102,18 @@ final class PomodoroTimer: ObservableObject {
             day = previous
         }
         return streak
+    }
+
+    /// The last seven days, oldest first, for the weekly summary.
+    var lastSevenDays: [(label: String, sessions: Int, minutes: Int, isToday: Bool)] {
+        let calendar = Calendar.current
+        let formatter = DateFormatter()
+        formatter.setLocalizedDateFormatFromTemplate("EEEEE")   // M, T, W…
+        return (0..<7).reversed().compactMap { offset in
+            guard let day = calendar.date(byAdding: .day, value: -offset, to: Date()) else { return nil }
+            let key = Self.dayKey(day)
+            return (formatter.string(from: day), sessionHistory[key] ?? 0, minuteHistory[key] ?? 0, offset == 0)
+        }
     }
 
     private func recordFocusSession() {
@@ -184,6 +200,9 @@ final class PomodoroTimer: ObservableObject {
             if !isMuted { playSound() }
             advancePhase(completedNaturally: true)
             onSessionFinished?()
+            if (phase == .focus && autoStartFocus) || (phase != .focus && autoStartBreaks) {
+                start()
+            }
         }
     }
     func rolloverDayIfNeeded() {
