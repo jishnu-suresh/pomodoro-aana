@@ -76,6 +76,17 @@ final class AppController: ObservableObject {
     private var settingsWindow: NSWindow?
     private var dragStartMouse: NSPoint?
     private var dragStartOrigin: NSPoint?
+    private var isDragging = false
+    private static let clickSlop: CGFloat = 4
+
+    @Published var runsWhenTimeIsUp: Bool {
+        didSet { defaults.set(runsWhenTimeIsUp, forKey: "runsWhenTimeIsUp") }
+    }
+    /// Tilt (degrees) and hop (points) while the elephant runs across the screen.
+    @Published private(set) var runTilt: Double = 0
+    @Published private(set) var runHop: Double = 0
+    private var runTimer: Timer?
+    var isRunningAcross: Bool { runTimer != nil }
     private let defaults = UserDefaults.standard
     static let baseSize = NSSize(width: 246, height: 270)
     private var panelSize: NSSize {
@@ -86,6 +97,11 @@ final class AppController: ObservableObject {
         timer = PomodoroTimer()
         mascotScale = UserDefaults.standard.object(forKey: "mascotScale") as? Double ?? 0.75
         showTimeInMenuBar = UserDefaults.standard.object(forKey: "showTimeInMenuBar") as? Bool ?? true
+        runsWhenTimeIsUp = UserDefaults.standard.object(forKey: "runsWhenTimeIsUp") as? Bool ?? true
+        timer.onSessionFinished = { [weak self] in
+            guard let self, self.runsWhenTimeIsUp else { return }
+            self.runAcrossScreen()
+        }
         NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -133,7 +149,7 @@ final class AppController: ObservableObject {
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-        let host = NSHostingView(rootView: ScaledCompanion(controller: self).environmentObject(timer))
+        let host = ClickThroughHostingView(rootView: ScaledCompanion(controller: self).environmentObject(timer))
         host.autoresizingMask = [.width, .height]
         host.frame = NSRect(origin: .zero, size: panelSize)
         panel.contentView = host
@@ -145,21 +161,31 @@ final class AppController: ObservableObject {
     // Dragging is done in screen coordinates from NSEvent.mouseLocation, so it does not
     // depend on isMovableByWindowBackground (which SwiftUI content usually swallows).
 
-    func dragChanged() {
-        guard let panel else { return }
+    func pointerMoved() {
+        guard let panel, !isRunningAcross else { return }
         let mouse = NSEvent.mouseLocation
         if dragStartMouse == nil {
             dragStartMouse = mouse
             dragStartOrigin = panel.frame.origin
+            isDragging = false
         }
         guard let startMouse = dragStartMouse, let startOrigin = dragStartOrigin else { return }
-        panel.setFrameOrigin(NSPoint(x: startOrigin.x + mouse.x - startMouse.x,
-                                     y: startOrigin.y + mouse.y - startMouse.y))
+        let dx = mouse.x - startMouse.x, dy = mouse.y - startMouse.y
+        if !isDragging && hypot(dx, dy) < Self.clickSlop { return }
+        isDragging = true
+        panel.setFrameOrigin(NSPoint(x: startOrigin.x + dx, y: startOrigin.y + dy))
     }
 
-    func dragEnded() {
+    func pointerReleased() {
+        let wasDrag = isDragging
         dragStartMouse = nil
         dragStartOrigin = nil
+        isDragging = false
+        guard !isRunningAcross else { return }
+        guard wasDrag else {
+            timer.startPause()
+            return
+        }
         guard let panel else { return }
         keepOnScreen(panel)
         defaults.set(Double(panel.frame.origin.x), forKey: "mascotX")
@@ -197,6 +223,54 @@ final class AppController: ObservableObject {
         let dx = max(rect.minX - p.x, 0, p.x - rect.maxX)
         let dy = max(rect.minY - p.y, 0, p.y - rect.maxY)
         return dx * dx + dy * dy
+    }
+
+    // MARK: Victory run
+
+    /// When time is up, the elephant dashes to the far side of its screen and back home.
+    func runAcrossScreen() {
+        guard let panel, isMascotVisible, runTimer == nil else { return }
+        let visible = (panel.screen ?? NSScreen.main)?.visibleFrame ?? panel.frame
+        let home = panel.frame.origin
+        let width = panel.frame.width
+        let goRight = panel.frame.midX < visible.midX
+        let far = goRight ? visible.maxX - width : visible.minX
+        let distance = abs(far - home.x)
+        guard distance > 40 else { return }
+        let speed: CGFloat = 1100                  // points per second
+        let legDuration = Double(distance / speed)
+        let start = Date()
+        let ticker = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, let panel = self.panel else { return }
+                let t = Date().timeIntervalSince(start)
+                if t >= legDuration * 2 {
+                    panel.setFrameOrigin(home)
+                    self.finishRun()
+                    return
+                }
+                let outbound = t < legDuration
+                let p = outbound ? t / legDuration : (t - legDuration) / legDuration
+                let eased = p < 0.5 ? 2 * p * p : 1 - pow(-2 * p + 2, 2) / 2
+                let from = outbound ? home.x : far, to = outbound ? far : home.x
+                let x = from + (to - from) * CGFloat(eased)
+                // Little hops: two per tenth of a second's worth of travel.
+                let hop = abs(sin(t * 18)) * 10
+                panel.setFrameOrigin(NSPoint(x: x, y: home.y + hop))
+                let movingRight = to > from
+                self.runTilt = movingRight ? 8 : -8
+                self.runHop = hop
+            }
+        }
+        runTimer = ticker
+        RunLoop.main.add(ticker, forMode: .common)
+    }
+
+    private func finishRun() {
+        runTimer?.invalidate()
+        runTimer = nil
+        runTilt = 0
+        runHop = 0
     }
 
     // MARK: Settings & quit
@@ -237,7 +311,13 @@ struct ScaledCompanion: View {
         let scale = controller.mascotScale
         CompanionView(controller: controller)
             .frame(width: AppController.baseSize.width, height: AppController.baseSize.height)
+            .rotationEffect(.degrees(controller.runTilt), anchor: .bottom)
             .scaleEffect(scale, anchor: .topLeading)
             .frame(width: AppController.baseSize.width * scale, height: AppController.baseSize.height * scale, alignment: .topLeading)
     }
+}
+
+/// Lets the first click on the elephant act immediately, even while another app is active.
+final class ClickThroughHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }

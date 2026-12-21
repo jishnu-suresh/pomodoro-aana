@@ -31,6 +31,8 @@ final class PomodoroTimer: ObservableObject {
 
     static let soundChoices = ["Glass", "Hero", "Purr", "Ping", "Submarine", "Funk", "None"]
 
+    /// Called after a session runs out on its own (not when skipped).
+    var onSessionFinished: (() -> Void)?
     private var endDate: Date?
     private var ticker: Timer?
     private let defaults = UserDefaults.standard
@@ -179,6 +181,7 @@ final class PomodoroTimer: ObservableObject {
             notify(finished: finishedPhase)
             if !isMuted { playSound() }
             advancePhase(completedNaturally: true)
+            onSessionFinished?()
         }
     }
     func rolloverDayIfNeeded() {

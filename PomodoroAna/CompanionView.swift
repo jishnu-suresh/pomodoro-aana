@@ -43,13 +43,17 @@ struct CompanionView: View {
         VStack(spacing: 0) {
             ElephantSprite()
                 .frame(width: 238, height: 240)
-                .contentShape(Rectangle())
-                // Click the elephant to start or pause; drag it anywhere on screen.
-                .onTapGesture { timer.startPause() }
+                // macOS sends clicks on fully transparent pixels to the app behind,
+                // so an invisible (1% opacity) oval behind the elephant catches clicks
+                // in the gaps between its ears, trunk and feet.
+                .background(Ellipse().fill(Color.white.opacity(0.01)).padding(.horizontal, 6).padding(.vertical, 18))
+                .contentShape(Ellipse())
+                // One gesture for both: a press that barely moves is a click (start/pause),
+                // anything more is a drag. Two separate gestures used to fight each other.
                 .gesture(
-                    DragGesture(minimumDistance: 3, coordinateSpace: .global)
-                        .onChanged { _ in controller.dragChanged() }
-                        .onEnded { _ in controller.dragEnded() }
+                    DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                        .onChanged { _ in controller.pointerMoved() }
+                        .onEnded { _ in controller.pointerReleased() }
                 )
                 .help("Click to start or pause. Drag to move. Right-click for more.")
                 .contextMenu {
@@ -267,6 +271,7 @@ struct SettingsView: View {
             }
             .pickerStyle(.segmented)
             Toggle("Show countdown in the menu bar", isOn: $controller.showTimeInMenuBar)
+            Toggle("Run across the screen when time is up", isOn: $controller.runsWhenTimeIsUp)
             Text("GOAL & SOUND").font(.caption.bold()).foregroundStyle(.secondary)
             durationRow("Daily goal", value: $timer.dailyGoal, range: 1...20, unit: "sessions")
             HStack {
