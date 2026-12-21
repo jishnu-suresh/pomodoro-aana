@@ -6,7 +6,8 @@ enum Ink {
     static let grey = Color(red: 0.63, green: 0.67, blue: 0.84)
     static let light = Color(red: 0.82, green: 0.85, blue: 0.98)
     static let shade = Color(red: 0.47, green: 0.50, blue: 0.69)
-    static let pink = Color(red: 1.0, green: 0.59, blue: 0.59)
+    static let pink = Color(red: 1.0, green: 0.63, blue: 0.63)
+    static let earShadow = Color(red: 0.91, green: 0.46, blue: 0.51)
     static let cheek = Color(red: 1.0, green: 0.55, blue: 0.63)
     static let cream = Color(red: 1.0, green: 0.91, blue: 0.82)
     static let green = Color(red: 0.38, green: 0.91, blue: 0.22)
@@ -231,6 +232,7 @@ struct ElephantSprite: View {
         case "L": return Ink.light
         case "S": return Ink.shade
         case "P": return Ink.pink
+        case "Q": return Ink.earShadow
         case "C": return Ink.cheek
         case "W": return Ink.cream
         default: return nil
